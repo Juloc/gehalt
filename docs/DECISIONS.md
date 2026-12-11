@@ -4,7 +4,7 @@ One sentence each, with its reason. The scope decisions of the owner are in [SCO
 
 1. (2026-12-11) The app was made from base 2.0.0-dev.68 with `--head`, because that is the base the family works on now and the newest release tag (1.4.0) is far behind it.
 2. (2026-12-11) Euro only in 1.0: the engine is German payroll and German occupational pensions are paid in euro, so no currency column and no rate table are needed.
-3. (2026-12-11) The gross-to-net engine stays a pure library in its own project with its own reference tests, because FullWorth's engine and tests are proven and must not be rewritten from memory.
+3. (2026-12-11, changed 2026-12-12) The gross-to-net engine is ported unchanged with its reference tests, because FullWorth's engine and tests are proven and must not be rewritten from memory; it lives in the folder `src/Gehalt/Logic/Engine`, kept pure by a test, because base allows no library project under `src/` (SVC-01).
 4. (2026-12-11) A tax year outside the table is never used silently; the result says which year's rules were used, because FullWorth clamped without telling.
 5. (2026-12-11) One payslip per person and month (unique), because FullWorth let a second one for the same month in.
 6. (2026-12-11) The pension policy number is sealed with the base's `SecretBox` and matched in memory, without a blind index, because a person has only a few contracts.
