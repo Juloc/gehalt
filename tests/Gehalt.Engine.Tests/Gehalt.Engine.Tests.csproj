@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <!-- the engine lives in the app (src/Gehalt/Logic/Engine, kept pure by EngineIsolationTests); the tests start no host and no database -->
+    <ProjectReference Include="..\..\src\Gehalt\Gehalt.csproj" />
+  </ItemGroup>
+</Project>

@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Gehalt.Tests/Gehalt.Tests.csproj" />
+    <Project Path="tests/Gehalt.Engine.Tests/Gehalt.Engine.Tests.csproj" />
   </Folder>
   <Folder Name="/base/">
     <Project Path="base/src/Base.Accounts/Base.Accounts.csproj" />
