@@ -5,7 +5,7 @@ How Gehalt is built. [SCOPE.md](SCOPE.md) says what, this page says how. FullWor
 ## 0. In one page
 
 - **An app on the base** (CODE-01 to CODE-07): ASP.NET Core, server-rendered pages, plain SQL (DATA-01, DATA-02), sign-in through JulOS or its own account, texts in German and English.
-- **The engine stays a pure library.** FullWorth's gross-to-net engine is ported as its own project `src/Gehalt.Engine` with no packages and no I/O, together with its tests and the test that keeps it free of dependencies. Only names change; the rules are not rewritten from memory.
+- **The engine stays pure.** FullWorth's gross-to-net engine is ported as the folder `src/Gehalt/Logic/Engine` (namespace `Gehalt.Engine`) with no I/O, together with its tests. Base allows no library project under `src/` (SVC-01), so a test (`EngineIsolationTests`) keeps the folder pure: System namespaces only, and no file outside it in that namespace. Only names change; the rules are not rewritten from memory.
 - **One owner per row.** Every table has `user_id` referencing `users` with `on delete cascade` (DATA-03). FullWorth's spaces are not taken. Sharing comes in milestone 5 through the base's share rules (section 8), never through an exception here.
 - **Euro only in 1.0.** The engine is German payroll, and German occupational pensions are paid in euro. Amounts are `numeric(14,2)` euro; no currency column and no rate table (decision in DECISIONS.md). A statement in another currency is refused by the review, not converted.
 - **Two kinds of monthly figures, always marked.** Gross and net of a month come from a confirmed payslip (`payslip`) or, without one, from the profile in force that month (`computed`). Every figure says which. Nothing computed is ever stored as if it were read.
@@ -18,7 +18,7 @@ How Gehalt is built. [SCOPE.md](SCOPE.md) says what, this page says how. FullWor
 
 | Project | What |
 |---|---|
-| `src/Gehalt.Engine` | the ported engine: tax years, calculator, company car, bike leasing, price index, salary history (merge of patches, profile per date), contract change log and reconciliation, payslip and contract text parsers, pension statement parser, pension projection. Pure functions, `TimeProvider` passed in where time matters (CODE-05) |
+| `src/Gehalt/Logic/Engine` | (inside the app) the ported engine: tax years, calculator, company car, bike leasing, price index, salary history (merge of patches, profile per date), contract change log and reconciliation, payslip and contract text parsers, pension statement parser, pension projection. Pure functions, `TimeProvider` passed in where time matters (CODE-05) |
 | `src/Gehalt` | the app made by `new-app.sh`: pages, services, SQL, runner, documents, capabilities |
 | `tests/Gehalt.Engine.Tests` | the ported reference tests (tax, parsers, history, projection): pure logic (TEST-01) |
 | `tests/Gehalt.Tests` | the base's app tests plus isolation (two people, every route), migrations, the capability doors |

@@ -530,11 +530,11 @@ public static class GermanCompensationCalculator
     /// reached during that year, so historical snapshots (and e.g. the childless care-insurance surcharge that
     /// starts at 23) use the age at the time rather than today's age. Falls back to the explicit Age input.
     /// </summary>
-    private static int? EffectiveAge(CompensationProfileInput input)
+    private static int? EffectiveAge(CompensationProfileInput input, int rulesYear)
     {
         if (input.BirthDate is { } birth)
         {
-            var referenceYear = input.TaxYear ?? DateTimeOffset.UtcNow.Year;
+            var referenceYear = input.TaxYear ?? rulesYear;
             return Math.Clamp(referenceYear - birth.Year, 0, 120);
         }
         return input.Age;
@@ -561,7 +561,7 @@ public static class GermanCompensationCalculator
     {
         var saxony = input.StateCode.Trim().Equals("SN", StringComparison.OrdinalIgnoreCase);
         var rate = saxony ? year.CareHalfRate + year.CareSaxonyEmployeeShift : year.CareHalfRate;
-        var age = EffectiveAge(input) ?? 23;
+        var age = EffectiveAge(input, year.Year) ?? 23;
         if (age >= 23 && input.ChildrenUnder25 <= 0 && input.ChildlessCareSurcharge)
             rate += year.CareChildlessSurcharge;
         else if (input.ChildrenUnder25 > 1 && year.CareChildDiscountPerChild > 0m)

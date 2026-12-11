@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Gehalt/Gehalt.csproj" />
-    <Project Path="src/Gehalt.Engine/Gehalt.Engine.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Gehalt.Tests/Gehalt.Tests.csproj" />

@@ -1,29 +1,53 @@
+using System.Text.RegularExpressions;
+
 namespace Gehalt.Engine.Tests;
 
 /// <summary>
-/// Gehalt.Engine is the one German payroll formula and its statutory parameters. It stays a pure library: a single
-/// PackageReference, ProjectReference or the web SDK would drag a server into it (ported from FullWorth's isolation test).
+/// The engine is the one German payroll formula and its statutory parameters. Base allows no library project under src/,
+/// so it lives in the app (src/Gehalt/Logic/Engine) and stays pure by this test: its files use only System namespaces,
+/// and nothing outside the folder joins the namespace (ported from FullWorth's isolation test).
 /// </summary>
-public sealed class EngineIsolationTests
+public sealed partial class EngineIsolationTests
 {
     [Fact]
-    public void TheEngineHasNoDependencies()
+    public void EveryEngineFileUsesOnlySystemNamespaces()
     {
-        var path = Path.Combine(Root(), "src", "Gehalt.Engine", "Gehalt.Engine.csproj");
-        Assert.True(File.Exists(path), "Gehalt.Engine moved; update this guard deliberately.");
-        var csproj = File.ReadAllText(path);
-
-        Assert.DoesNotContain("<PackageReference", csproj, StringComparison.Ordinal);
-        Assert.DoesNotContain("<ProjectReference", csproj, StringComparison.Ordinal);
-        Assert.DoesNotContain("Microsoft.NET.Sdk.Web", csproj, StringComparison.Ordinal);
+        var files = Directory.GetFiles(EngineFolder(), "*.cs", SearchOption.AllDirectories);
+        Assert.NotEmpty(files);
+        foreach (var file in files)
+        {
+            foreach (var line in File.ReadAllLines(file))
+            {
+                var match = UsingLine().Match(line);
+                if (!match.Success) continue;
+                var name = match.Groups[1].Value;
+                Assert.True(name == "System" || name.StartsWith("System.", StringComparison.Ordinal),
+                    $"{Path.GetFileName(file)}: '{line.Trim()}' - the engine may use System namespaces only (no Base., Npgsql, Microsoft., other Gehalt.)");
+            }
+        }
     }
 
-    // The Dockerfile copies projects one by one: a referenced project that is not listed fails the image build after CI is green.
     [Fact]
-    public void TheDockerfileCopiesTheEngine()
+    public void NoFileOutsideTheEngineFolderIsInTheEngineNamespace()
     {
-        var content = File.ReadAllText(Path.Combine(Root(), "Dockerfile"));
-        Assert.Contains("COPY src/Gehalt.Engine src/Gehalt.Engine", content, StringComparison.Ordinal);
+        var engine = EngineFolder();
+        var app = Path.Combine(Root(), "src", "Gehalt");
+        foreach (var file in Directory.GetFiles(app, "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.StartsWith(engine + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+            if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+            Assert.DoesNotContain(
+                File.ReadAllLines(file),
+                line => Regex.IsMatch(line, @"^\s*namespace\s+Gehalt\.Engine\b"));
+        }
+    }
+
+    private static string EngineFolder()
+    {
+        var path = Path.Combine(Root(), "src", "Gehalt", "Logic", "Engine");
+        Assert.True(Directory.Exists(path), "The engine moved; update this guard deliberately.");
+        return path;
     }
 
     private static string Root()
@@ -33,4 +57,8 @@ public sealed class EngineIsolationTests
         Assert.NotNull(dir);
         return dir!.FullName;
     }
+
+    // "using X.Y;" and "global using X.Y;" (not "using var" or "using (")
+    [GeneratedRegex(@"^\s*(?:global\s+)?using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;")]
+    private static partial Regex UsingLine();
 }

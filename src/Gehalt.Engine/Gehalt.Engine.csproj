@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <!-- target framework, nullable and the rest come from Directory.Build.props -->
-  </PropertyGroup>
-  <!-- Pure on purpose, no I/O. The one German payroll formula and its statutory parameters: no PackageReference, no
-       ProjectReference, no web SDK, so it stays loadable anywhere (a browser too) and a pure function of its input.
-       A dependency added here is a dependency everywhere; EngineIsolationTests guards this. -->
-</Project>

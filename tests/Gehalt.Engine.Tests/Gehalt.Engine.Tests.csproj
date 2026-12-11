@@ -10,7 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
-    <!-- the only reference: the engine is pure, so these tests need no database and no web host -->
-    <ProjectReference Include="..\..\src\Gehalt.Engine\Gehalt.Engine.csproj" />
+    <!-- the engine lives in the app (src/Gehalt/Logic/Engine, kept pure by EngineIsolationTests); the tests start no host and no database -->
+    <ProjectReference Include="..\..\src\Gehalt\Gehalt.csproj" />
   </ItemGroup>
 </Project>
