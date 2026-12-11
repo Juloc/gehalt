@@ -1,0 +1,191 @@
+using System.Text.Json.Nodes;
+
+namespace Gehalt.Engine.Tests;
+
+/// <summary>
+/// The history cases of FullWorth's CompensationHistoryIntegrationTests and CompensationTimelineCompanyCarTests,
+/// same inputs and same expected numbers, but against <see cref="ProfileHistory"/> without a database or web host:
+/// the rows are made here, the way the store would write them.
+/// </summary>
+public sealed class ProfileHistoryTests
+{
+    private static readonly Guid Owner = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    private static readonly CompanyCarInput Car = new(Enabled: true, ListPrice: 50_000m, OneWayCommuteKm: 20m);
+
+    // ---- history (CompensationHistoryIntegrationTests) ----
+
+    [Fact]
+    public void EarlierSalaryCorrectionFlowsThroughLaterTaxEvent()
+    {
+        var rows = new List<RawHistoryRow>();
+        var baseline = Create(rows, new DateOnly(2024, 1, 1), "salary", "Startgehalt", Profile(50_000m));
+        Create(rows, new DateOnly(2025, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4, TaxClass4Factor = 0.9m });
+
+        Update(rows, baseline.Id, new DateOnly(2024, 1, 1), "Startgehalt korrigiert", Profile(52_000m));
+
+        var taxEvent = Assert.Single(ProfileHistory.BuildEntries(rows, Owner), x => x.EventType == "tax");
+        Assert.Equal(52_000m, taxEvent.ResolvedProfile.AnnualGross);
+        Assert.Equal(4, taxEvent.ResolvedProfile.TaxClass);
+        Assert.Equal(0.9m, taxEvent.ResolvedProfile.TaxClass4Factor);
+    }
+
+    [Fact]
+    public void MovingTaxEventAfterRaiseDoesNotResetLaterSalary()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2024, 1, 1), "salary", "Startgehalt", Profile(50_000m));
+        var tax = Create(rows, new DateOnly(2025, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4, TaxClass4Factor = 0.9m });
+        Create(rows, new DateOnly(2026, 1, 1), "salary", "Gehaltserhöhung", Profile(60_000m) with { TaxClass = 4, TaxClass4Factor = 0.9m });
+
+        var taxEntry = ProfileHistory.BuildEntries(rows, Owner).Single(x => x.Id == tax.Id);
+        Update(rows, tax.Id, new DateOnly(2026, 6, 1), "Steuerklasse IV verschoben", taxEntry.ResolvedProfile);
+
+        var moved = Assert.Single(ProfileHistory.BuildEntries(rows, Owner), x => x.Id == tax.Id);
+        Assert.Equal(new DateOnly(2026, 6, 1), moved.EffectiveDate);
+        Assert.Equal(60_000m, moved.ResolvedProfile.AnnualGross);
+        Assert.Equal(4, moved.ResolvedProfile.TaxClass);
+    }
+
+    [Fact]
+    public void DeletingFirstBaselinePromotesNextEventToValidBaseline()
+    {
+        var rows = new List<RawHistoryRow>();
+        var baseline = Create(rows, new DateOnly(2024, 1, 1), "salary", "Startgehalt", Profile(50_000m));
+        var tax = Create(rows, new DateOnly(2025, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4, TaxClass4Factor = 0.9m });
+
+        var promotion = ProfileHistory.PromotionOnDelete(rows, Owner, baseline.Id);
+        Assert.NotNull(promotion);
+        Assert.Equal(tax.Id, promotion.Id);
+        rows.RemoveAll(x => x.Id == baseline.Id);
+        rows[rows.FindIndex(x => x.Id == promotion.Id)] = tax with { Patch = JsonNode.Parse(promotion.PatchJson)! };
+
+        var remaining = Assert.Single(ProfileHistory.BuildEntries(rows, Owner));
+        Assert.Equal(tax.Id, remaining.Id);
+        Assert.Equal(50_000m, remaining.ResolvedProfile.AnnualGross);
+        Assert.Equal(4, remaining.ResolvedProfile.TaxClass);
+        Assert.True(remaining.ChangedFields.Count > 1);
+    }
+
+    [Fact]
+    public void TimelineIncludesInflationAndAnnualCompensationMetrics()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2023, 1, 1), "salary", "Startgehalt", Profile(50_000m));
+        Create(rows, new DateOnly(2026, 1, 1), "salary", "Gehaltserhöhung", Profile(55_000m));
+
+        var timeline = ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2023, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
+
+        Assert.NotNull(timeline.Summary);
+        Assert.True(timeline.Points.Count > 3);
+        Assert.True(timeline.Summary.InflationPercent > 0m);
+        Assert.True(timeline.Points[^1].TaxesAnnual >= 0m);
+        Assert.True(timeline.Points[^1].EmployerTotalCostAnnual > timeline.Points[^1].ContractualGrossAnnual);
+    }
+
+    [Fact]
+    public void TheTimelineEndsToday_WhenNoEndIsGiven()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+
+        var timeline = ProfileHistory.BuildTimeline([rows], Owner, null, null, new DateOnly(2026, 3, 15));
+
+        Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
+        Assert.Equal(new DateOnly(2026, 3, 15), timeline.Points[^1].Date);
+    }
+
+    // ---- company car (CompensationTimelineCompanyCarTests) ----
+
+    [Fact]
+    public void The_taxable_car_benefit_is_counted_on_the_gross()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Stand 2025", Profile(60_000m) with { CompanyCar = Car });
+
+        var point = Timeline(rows).Points[^1];
+
+        Assert.True(point.CompanyCarTaxableBenefitAnnual > 0m, "the 1 % rule plus the commute is a real benefit");
+        Assert.Equal(60_000m, point.ContractualGrossAnnual);
+        Assert.Equal(point.ContractualGrossAnnual + point.CompanyCarTaxableBenefitAnnual, point.GrossIncludingCompanyCarAnnual);
+    }
+
+    [Fact]
+    public void Without_a_car_the_gross_is_unchanged()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Stand 2025", Profile(60_000m));
+
+        var timeline = Timeline(rows);
+        var point = timeline.Points[^1];
+
+        Assert.Equal(0m, point.CompanyCarTaxableBenefitAnnual);
+        Assert.Equal(point.ContractualGrossAnnual, point.GrossIncludingCompanyCarAnnual);
+        Assert.Equal(0m, timeline.Summary!.CurrentCompanyCarTaxableBenefitAnnual);
+    }
+
+    [Fact]
+    public void Getting_a_car_on_an_unchanged_salary_shows_as_a_gross_increase()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2024, 1, 1), "salary", "Stand 2024", Profile(60_000m));
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Stand 2025", Profile(60_000m) with { CompanyCar = Car });
+
+        var timeline = Timeline(rows);
+
+        Assert.Equal(60_000m, timeline.Summary!.BaselineGrossAnnual);
+        Assert.True(timeline.Summary.CurrentGrossAnnual > 60_000m, $"gross including the car should have risen, got {timeline.Summary.CurrentGrossAnnual}");
+        Assert.True(timeline.Summary.NominalChangePercent > 0m, $"the nominal change must see it too, got {timeline.Summary.NominalChangePercent}");
+        Assert.Equal(timeline.Summary.CurrentGrossAnnual - 60_000m, timeline.Summary.CurrentCompanyCarTaxableBenefitAnnual);
+    }
+
+    [Fact]
+    public void A_car_present_from_the_start_is_part_of_the_baseline()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2024, 1, 1), "salary", "Stand 2024", Profile(60_000m) with { CompanyCar = Car });
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Stand 2025", Profile(60_000m) with { CompanyCar = Car });
+
+        var timeline = Timeline(rows);
+
+        Assert.True(timeline.Summary!.BaselineGrossAnnual > 60_000m, "the baseline includes the car");
+        Assert.Equal(0m, timeline.Summary.NominalChangePercent);
+    }
+
+    // ---- helpers: what the store does with the pure methods ----
+
+    private static ProfileTimeline Timeline(List<RawHistoryRow> rows) =>
+        ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2024, 1, 1), new DateOnly(2025, 12, 31), new DateOnly(2026, 12, 11));
+
+    private static RawHistoryRow Create(List<RawHistoryRow> rows, DateOnly date, string type, string title, CompensationProfileInput profile)
+    {
+        var patch = ProfileHistory.CreatePatch(rows, date, profile);
+        var sequence = rows.Where(x => x.EffectiveDate == date).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
+        var now = new DateTimeOffset(2026, 12, 11, 0, 0, 0, TimeSpan.Zero).AddSeconds(rows.Count);
+        var row = new RawHistoryRow(Guid.NewGuid(), date, sequence, type, title, null, patch, now, now);
+        rows.Add(row);
+        return row;
+    }
+
+    private static void Update(List<RawHistoryRow> rows, Guid id, DateOnly date, string title, CompensationProfileInput profile)
+    {
+        var patch = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
+        Assert.NotNull(patch);
+        var index = rows.FindIndex(x => x.Id == id);
+        var sequence = rows.Where(x => x.EffectiveDate == date && x.Id != id).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
+        rows[index] = rows[index] with { EffectiveDate = date, Sequence = sequence, Title = title, Patch = patch };
+    }
+
+    private static CompensationProfileInput Profile(decimal gross) => new(
+        Name: "Historie",
+        AnnualGross: gross,
+        GrossInputMode: "annual",
+        SalaryPaymentsPerYear: 12,
+        TaxClass: 1,
+        StateCode: "BW",
+        ChildrenUnder25: 0,
+        Age: 30,
+        ChildlessCareSurcharge: true,
+        HealthInsuranceAdditionalRatePercent: 2.9m,
+        WeeklyHours: 40m,
+        VacationDays: 30);
+}
