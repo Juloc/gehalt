@@ -11,3 +11,6 @@ One sentence each, with its reason. The scope decisions of the owner are in [SCO
 7. (2026-12-11) Gehalt writes nothing into Finanzen; it offers salary and pension values as capabilities and Finanzen reads them, because each app runs alone (CODE-01).
 8. (2026-12-11) The browser build of the engine (FullWorth's Wasm) is not taken, because the base has no build step in the browser (CODE-06) and there is no public landing page.
 9. (2026-12-11) The 13th salary is not guessed from June or November payments; the profile names its month, because FullWorth's guess was wrong for some employers.
+10. (2026-12-11, owner) The pages of every milestone are first drafted three times per page and the owner picks one, as in Finanzen, because he decides the look.
+11. (2026-12-11, owner) Text recognition (OCR) comes as an optional module of the base, not as a part of Gehalt, because receipts, the paper app and photos will need it too; Gehalt waits for it in milestone 2 and builds no stopgap unless the base cannot deliver in time.
+12. (2026-12-11, owner) The green accent (hue 160) is temporary; the final colour is chosen later.
