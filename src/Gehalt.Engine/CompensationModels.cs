@@ -81,7 +81,12 @@ public sealed record CompensationProfileInput(
     IReadOnlyList<CompensationBenefitInput>? Benefits = null,
     // One-off special payments for this year (Weihnachtsgeld, Urlaubsgeld, Corona-Prämie, one-time bonus…).
     // They move the yearly Jahresnetto / average only, never the "Netto normaler Monat".
-    IReadOnlyList<OneOffPaymentInput>? OneOffPayments = null);
+    IReadOnlyList<OneOffPaymentInput>? OneOffPayments = null,
+    // Gehalt addition, used only by MonthFigures to place the special payments in a month. null = 11, 6 and 3. No result
+    // of the calculator depends on them, and old JSON without them stays valid.
+    int? ThirteenthSalaryMonth = null,
+    int? FourteenthSalaryMonth = null,
+    int? BonusMonth = null);
 
 public sealed record TaxBreakdown(
     decimal EstimatedIncomeTaxAnnual,

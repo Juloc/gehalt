@@ -624,6 +624,9 @@ public static class GermanCompensationCalculator
                 "EmploymentEnd must not be before EmploymentStart.", nameof(input.EmploymentEnd));
         if (input.OneOffPayments is { } oneOff && oneOff.Any(p => p.Amount < 0m))
             throw new ArgumentOutOfRangeException(nameof(input.OneOffPayments));
+        if (input.ThirteenthSalaryMonth is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(input.ThirteenthSalaryMonth));
+        if (input.FourteenthSalaryMonth is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(input.FourteenthSalaryMonth));
+        if (input.BonusMonth is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(input.BonusMonth));
         if (input.ChildrenUnder25 < 0) throw new ArgumentOutOfRangeException(nameof(input.ChildrenUnder25));
         if (input.WeeklyHours <= 0m) throw new ArgumentOutOfRangeException(nameof(input.WeeklyHours));
         if (input.CompanyCar is { } car && (car.ListPrice < 0m || car.OneWayCommuteKm < 0m || car.EmployeeContributionMonthly < 0m
