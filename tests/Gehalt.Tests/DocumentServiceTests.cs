@@ -176,8 +176,8 @@ public class DocumentServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         var madeFile = await app.Kit.ScalarTextAsync("select file_id from documents where id = $1", made);
         await p.OkAsync("DELETE", $"/api/documents/{made}");
         Assert.Equal(0, await CountAsync("select count(*) from documents where id = $1", made));
-        Assert.NotNull(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", Guid.Parse(madeFile!)));
-        Assert.Null(await app.Kit.ScalarTextAsync("select document_id from payslips where id = $1", slip));        // the payslip stays, without the link
+        Assert.NotEqual("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", Guid.Parse(madeFile!)));
+        Assert.Equal("", await app.Kit.ScalarTextAsync("select document_id from payslips where id = $1", slip));        // the payslip stays, without the link
         Assert.Equal("not_found", (await p.FailAsync("GET", $"/api/documents/{made}")).Code);
     }
 
@@ -193,7 +193,7 @@ public class DocumentServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         var doc = Assert.Single((await member.OkAsync("GET", "/api/documents?status=pending&kind=payslip")).EnumerateArray());
         Assert.Equal(good, doc.GetProperty("fileId").GetGuid());
         Assert.Equal("upload", doc.GetProperty("source").GetString());
-        Assert.Null(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", good));
+        Assert.Equal("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", good));
 
         var contract = await DocumentKit.FileAsync(app, member.Id, "image/png", UploadObserver.ContractKey);
         await observer.SavedAsync(DocumentKit.Stored(contract, member.Id, UploadObserver.ContractKey, "image/png"), "", CancellationToken.None);
@@ -202,21 +202,21 @@ public class DocumentServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         // a type that is not read, the same content again, and a person who may not write documents: no document, the new file is deleted
         var text = await DocumentKit.FileAsync(app, member.Id, "text/plain", UploadObserver.PayslipKey);
         await observer.SavedAsync(DocumentKit.Stored(text, member.Id, UploadObserver.PayslipKey, "text/plain"), "", CancellationToken.None);
-        Assert.NotNull(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", text));
+        Assert.NotEqual("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", text));
         var same = DocumentKit.Stored(Guid.NewGuid(), member.Id, UploadObserver.PayslipKey) with { Sha256 = DocumentKit.Stored(good, member.Id, "").Sha256 };
         await app.Kit.ScalarTextAsync("insert into files (id, user_id, owner_key, name, media_type, declared_type, size, sha256, created_at) values ($1, $2, $3, 'a', 'application/pdf', '', 1, $4, now()) returning 1", same.Id, member.Id, same.OwnerKey, same.Sha256);
         await observer.SavedAsync(same, "", CancellationToken.None);
-        Assert.NotNull(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", same.Id));
+        Assert.NotEqual("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", same.Id));
         var denied = await DocumentKit.FileAsync(app, viewer.Id, ownerKey: UploadObserver.PayslipKey);
         await observer.SavedAsync(DocumentKit.Stored(denied, viewer.Id, UploadObserver.PayslipKey), "", CancellationToken.None);
-        Assert.NotNull(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", denied));
+        Assert.NotEqual("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", denied));
         Assert.Equal(0, await CountAsync("select count(*) from documents where user_id = $1", viewer.Id));
         Assert.Equal(2, await CountAsync("select count(*) from documents where user_id = $1", member.Id));
 
         // another key is no business of this observer
         var other = await DocumentKit.FileAsync(app, member.Id, ownerKey: "item:1");
         await observer.SavedAsync(DocumentKit.Stored(other, member.Id, "item:1"), "", CancellationToken.None);
-        Assert.Null(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", other));
+        Assert.Equal("", await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", other));
         Assert.Equal(2, await CountAsync("select count(*) from documents where user_id = $1", member.Id));
     }
 
