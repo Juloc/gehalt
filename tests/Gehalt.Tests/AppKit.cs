@@ -102,6 +102,14 @@ internal sealed class AppKit : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>The first column of the first row of a statement as text (null when there is no row or the value is null); the arguments are $1, $2, ...</summary>
+    public async Task<string?> ScalarTextAsync(string sql, params object[] args)
+    {
+        await using var cmd = _data.CreateCommand(sql);
+        foreach (var arg in args) cmd.Parameters.Add(new NpgsqlParameter { Value = arg });
+        return Convert.ToString(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     public HttpRequestMessage Get(string url, string token)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
