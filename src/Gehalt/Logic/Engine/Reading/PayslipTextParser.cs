@@ -99,7 +99,8 @@ public static partial class PayslipTextParser
             {
                 if (!line.Contains(label, StringComparison.OrdinalIgnoreCase) || line.Contains("pauschal", StringComparison.OrdinalIgnoreCase)) continue;
                 var matches = MoneyRegex().Matches(line);
-                if (matches.Count >= 4) continue;
+                // No amount on the line ("Brutto/Netto-Abrechnung", "Lohnsteuerklasse 1"): nothing to read, not an error.
+                if (matches.Count is 0 or >= 4) continue;
                 // Mit einem Bonus im Monat stehen drei Spalten: der laufende Bezug, der Monat insgesamt und das Jahr.
                 // Der Monat insgesamt ist die mittlere - er ist es, den "Summe gesetzlicher Abzuege" aufaddiert.
                 var column = matches.Count == 3 ? 1 : 0;

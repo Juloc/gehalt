@@ -159,4 +159,16 @@ public sealed class PayslipParserTests
         // Die Zeile "Fahrzeug Nutzung" ist der ganze Sachbezug des Dienstwagens - brutto minus er ist das Vertragsgehalt.
         Assert.Equal(330m, result.CompanyCarTaxableBenefit);
     }
+
+    // Review 2026-12-13 finding 1: a label line without an amount threw ArgumentOutOfRangeException (matches[0] of an empty list).
+    // Without the fix this input throws; with it the header line is skipped.
+    [Fact]
+    public void LabelLineWithoutAmount_IsSkipped_NotAnError()
+    {
+        var result = PayslipTextParser.Parse("Brutto/Netto-Abrechnung\nNetto 2.000,00\nLohnsteuerklasse 1");
+
+        Assert.Null(result.GrossPay);
+        Assert.Equal(2_000m, result.NetPay);
+        Assert.Contains("reading.no_gross", result.Warnings);
+    }
 }
