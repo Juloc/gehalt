@@ -25,7 +25,7 @@ public class PaperlessClientTests
     private static HttpResponseMessage Pdf(long length, bool known = true)
     {
         var head = "%PDF-1.7\n"u8.ToArray();
-        var content = known && length < int.MaxValue
+        HttpContent content = known && length < int.MaxValue
             ? new ByteArrayContent(BodyOf(head, (int)length))
             : new StreamContent(new LazyStream(head, length));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
