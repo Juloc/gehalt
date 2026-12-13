@@ -13,12 +13,11 @@ public sealed class ReviewDocument(AppAudit audit) : Service<ReviewInput, None>
 {
     public override ServiceInfo Info => new(Op.Write, "documents.write");
 
+    // Every part that was sent is checked, not only the first one (review finding 3): the draft column never holds an unchecked part.
     protected override Error? Validate(ReviewInput input) => input switch
     {
         { Payslip: null, Contract: null } => new Error(ErrorKind.Invalid, "invalid", "The draft is missing.", new Dictionary<string, string> { ["payslip"] = Validator.Required, ["contract"] = Validator.Required }),
-        { Payslip: { } p } => DraftChecks.Check(p).Error,
-        { Contract: { } k } => DraftChecks.Check(k).Error,
-        _ => null,
+        _ => (input.Payslip is { } p ? DraftChecks.Check(p).Error : null) ?? (input.Contract is { } k ? DraftChecks.Check(k).Error : null),
     };
 
     protected override async ValueTask<Result<None>> Run(Call<ReviewInput> c)

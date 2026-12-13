@@ -14,8 +14,10 @@ public sealed class UploadObserver(DataSources data, DocumentIntake intake, Perm
 {
     public const string PayslipKey = "gehaltdoc:payslip", ContractKey = "gehaltdoc:contract";
 
-    public async ValueTask SavedAsync(StoredFile file, string path, CancellationToken ct)
+    // The file is stored already, so the work ends even when the request is cancelled: no file stays without its document (review finding 8).
+    public async ValueTask SavedAsync(StoredFile file, string path, CancellationToken requestCt)
     {
+        var ct = CancellationToken.None;
         var kind = file.OwnerKey switch { PayslipKey => DocumentKind.Payslip, ContractKey => DocumentKind.Contract, _ => null };
         if (kind is null) return;
         await using var tx = await SqlTx.BeginAsync(data.Write, ct);

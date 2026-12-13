@@ -181,6 +181,36 @@ public class DocumentServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         Assert.Equal("not_found", (await p.FailAsync("GET", $"/api/documents/{made}")).Code);
     }
 
+    // Review finding 3: with both parts sent only the payslip part was checked. Without the fix this PUT is accepted.
+    [Fact]
+    public async Task A_review_checks_every_part_that_is_sent()
+    {
+        var p = await app.PersonAsync("BothParts");
+        var doc = await DocumentKit.ReviewableAsync(app, p, DocumentKit.ContractDraft("2026-07-01", 5400m));
+
+        var bad = await p.FailAsync("PUT", $"/api/documents/{doc}/draft", new { payslip = new { }, contract = new { grossMonthly = 2000000m } });
+
+        Assert.Equal("invalid", bad.Code);
+        Assert.True(bad.Fields.TryGetProperty("grossMonthly", out _));
+    }
+
+    // Review finding 8: the observer runs with the request's token after the file is stored; a cancelled request must not
+    // leave a file without its document. Without the fix a cancelled token throws before the document is made.
+    [Fact]
+    public async Task A_cancelled_upload_request_still_makes_the_document()
+    {
+        var member = await app.PersonAsync("Cancelled");
+        var observer = app.Kit.App.Services.GetServices<IFileObserver>().OfType<UploadObserver>().Single();
+        var file = await DocumentKit.FileAsync(app, member.Id, ownerKey: UploadObserver.PayslipKey);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await observer.SavedAsync(DocumentKit.Stored(file, member.Id, UploadObserver.PayslipKey), "", cancelled.Token);
+
+        Assert.Equal(1, await CountAsync("select count(*) from documents where user_id = $1", member.Id));
+        Assert.Null(await app.Kit.ScalarTextAsync("select deleted_at from files where id = $1", file));
+    }
+
     [Fact]
     public async Task A_saved_file_with_the_key_of_a_document_becomes_one_and_a_refused_file_is_deleted_again()
     {
