@@ -2,38 +2,23 @@
 
 Short hand-over page. History goes to `docs/history/`.
 
-**Active again (2026-12-13, owner: full speed, correct before fast, no stopgaps).** 1.0 = milestones 1, 2, 3 and 6; 4 and 5 in 1.1 ([SCOPE.md](SCOPE.md)). Milestones 1 to 3 may run in parallel.
+**Stopped 2026-12-14 00:00 (owner: work without his new word is capped; the coordinator wakes chats for agreed work).** 1.0 = milestones 1, 2, 3 and 6; 4 and 5 in 1.1 ([SCOPE.md](SCOPE.md)).
 
-## Done
-- Scope, inventory, architecture, decisions; slice 1a (engine) on `dev`.
-- Slice 3b step 1 (pension projection and compare, pure engine, tests) on `m3b-projection`; step 2 (services) waits for 3a.
-- Plans: [plans/M1.md](plans/M1.md), [plans/M2.md](plans/M2.md), [plans/M3.md](plans/M3.md).
+## On `dev` (all checked green on GitHub before the merge)
+- Engine (slice 1a) with the fixes of the history, price index and bike leasing review (`engine-history-fix`).
+- Tax year 2027 (SV values 2027 final; tariff, allowances and childless surcharge still 2026 law, DECISIONS 15).
+- Base 2.0.1-dev.7; the build workflow runs base's quick check on every branch, so `base/tools/check-gh.sh` works (the repo is public).
+- Pension projection (slice 3b step 1).
 
-## On branches, not merged
-- `tax-2027`: tax year 2027 (SV values 2027 final; tariff, allowances, childless care surcharge still 2026 law, DECISIONS 15). Merge after the combined check.
-- `m1b-data`: slice 1b (services, isolation tests). **Holds the stopgap `AppAudit`** (and `m2a` inherits it): not merged until the base has an app audit.
-- `m2a-documents`: slice 2a (parsers, documents, payslips, contracts). Waits for 1b.
-- `m2b-paperless`: Paperless reader and connection. **Only a template for the base** (owner, 13 Dec: no stopgaps); never merged.
-- Combined check of `tax-2027` + `m1b-data` + `m2a-documents` in worktree `../gehalt-integ` (branch `integ-m1`, not pushed).
-- Page drafts: Juloc/ui-designer branch `gehalt-m1-drafts` (worktree `../ui-designer-gehalt`), being fixed after the chief's review (dark mode, phone tables). Then shown to the owner.
-
-## Waits for the base (asked the base chief 13 Dec)
-App audit; RowSecret; `Files.SaveAsync`; a public address guard; Paperless reader module; background jobs for apps; text recognition (`ITextReader`, owner: wait, no PDF package). Slices 2b, 2c and 3c wait for these; the plans of M2/M3 must drop their stopgap steps.
-
-## Stopped 13 Dec 17:15 (coordinator: every non-focus chat waits until midnight)
-All agents stopped, no devq job queued. All work is pushed; nothing is merged into `dev` since the plans and reviews.
-- Bundle waiting for its full check: local branch `merge-2027` in `../gehalt-2027` = dev + `tax-2027` + `base-2.0.0` (base v2.0.0 synced) + `m3b-projection`. The earlier full check of dev + 2027 was green except the walkthrough (404 on `/files/…f2/thumb` of the start app's example pages, base 2.0.0-dev.68); recheck on 2.0.0, then merge the bundle into `dev` (merge, `dev` moved on since).
-- Fix branches from the review wave ([reviews/2026-12-13-FIXES.md](reviews/2026-12-13-FIXES.md)), built but **not yet checked or gated**: `m3b-fix` (pension 8 findings), `engine-history-fix` (from `merge-2027`), `engine-tax-fix` (from `merge-2027`), `m2a-documents` (parsers + documents 3, 8). Read each diff against its review file, then one quick check per branch.
-- Still to brief: salary services fixes 1, 2, 3 (service half), 4, 5, 6 (service half) on `m1b-data`, after `engine-history-fix` is merged; price index values (engine-history 8) looked up live.
-- Page drafts: Juloc/ui-designer `gehalt-m1-drafts` fixed (dark, phone tables, one add button, 2027 hint, lines chart, field width); the pictures were never shot (queue). Shoot script `/tmp/claude-1000/gehalt-shoot.sh` (scratch, may be gone): renders each draft at 375/1440, light/dark (`data-scheme="dark"` on html). Look, then send pictures to the coordinator.
-
-- Superseded scratch: `wip-integ-m1` (old combined check of 2027 + 1b + 2a; not needed, delete when clean).
-- Only on the old PC, not on GitHub: the draft shoot script and old screenshots in a scratch folder, local check caches. No keys, accounts or test data were set up here.
-
-## Next
-- Re-plan M2 2b/2c and M3 without stopgaps once the base chief answers; meanwhile M3a/M3b (pension data, projection) if they need none of these parts.
-- After 18 Dec: the 2027 tariff and PNOG, once promulgated.
+## Next step, in this order
+1. **`engine-tax-fix-2`** (worktree `../gehalt-etfix`): the tax-core review fixes plus two defects the chief found (class V threshold W1 must stay 14,071 for 2026: derive it from the unrounded tariff; the pinned historical snapshot values move by the full-euro floor and need new values with the reason). Then check-gh, merge. Its decisions renumber to 24-29.
+2. **`m3b-fix-2`** (worktree `../gehalt-m3bfix`): the pension projection review fixes plus the month-end rule (`MonthState` must use `MonthsBetween`; test today 2027-01-31, until 2027-02-28 → 0 paid) and the renamed known-limit test. Its decisions are 19-23. Then check-gh, merge.
+3. **Slice 1b** (`m1b-data`, worktree `../gehalt-m1b`): merge dev; **no stopgap**: drop `AppAudit` and migration 004, write audit lines through base's `AuditStore.AddAsync(c.Tx, c.Caller.Name, event, c.Client.Address, detail, c.Ct)`; finish the plan's services and tests; the salary-services review fixes 1-6 (service halves; adapt to `HistoryPatchUpdate` and `HistoryChain`). One builder, about 2 hours.
+4. `m2a-documents`: rebase its audit on base's `AuditStore` the same way once 1b is in.
+5. Page drafts of milestone 1 are merged in Juloc/ui-designer `dev` (14 pages). Pictures for the owner still to make (needs a browser through devq), then his choice.
+6. Re-plan M2 2b/2c and M3 without stopgaps (base parts: Files.SaveAsync, Paperless module, jobs, OCR); RowSecret is in base now.
 
 ## Open
 - Finanzen chief: the pension-value capability (1.1).
-- Owner: page drafts and the final colour (from pictures); benchmarks' source (1.1).
+- Owner: choice of the page drafts and the final colour; benchmarks' source (1.1); whether the superseded branch `wip-integ-m1` is deleted.
+- Review follow-up: engine-history F15 (two bike-leasing tests still use ranges), F8 (price index values before 2018 and after July 2026, from Destatis).

@@ -10,6 +10,7 @@ namespace Gehalt.Engine.Tests;
 public sealed class ProfileHistoryTests
 {
     private static readonly Guid Owner = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid OtherOwner = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly CompanyCarInput Car = new(Enabled: true, ListPrice: 50_000m, OneWayCommuteKm: 20m);
 
     // ---- history (CompensationHistoryIntegrationTests) ----
@@ -27,6 +28,57 @@ public sealed class ProfileHistoryTests
         Assert.Equal(52_000m, taxEvent.ResolvedProfile.AnnualGross);
         Assert.Equal(4, taxEvent.ResolvedProfile.TaxClass);
         Assert.Equal(0.9m, taxEvent.ResolvedProfile.TaxClass4Factor);
+    }
+
+    [Fact]
+    public void TheFirstEventCanBeEdited_WhenASecondEventHasTheSameDate()
+    {
+        // Fails without the fix: the state before A was resolved from B alone, B's diff patch met nothing and
+        // DeserializeProfile threw "Name is required".
+        var rows = new List<RawHistoryRow>();
+        var first = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(rows, new DateOnly(2024, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4 });
+
+        var update = ProfileHistory.UpdatePatch(rows, Owner, first.Id, new DateOnly(2024, 1, 1), Profile(52_000m));
+
+        Assert.NotNull(update);
+        var patch = update.Patch;
+        Assert.Null(update.Promotion);
+        Assert.NotNull(patch["name"]);
+        Assert.Equal(52_000m, patch["annualGross"]!.GetValue<decimal>());
+        Update(rows, first.Id, new DateOnly(2024, 1, 1), "Start", Profile(52_000m));
+        var entries = ProfileHistory.BuildEntries(rows, Owner);
+        Assert.Equal(first.Id, entries[0].Id);
+        Assert.Equal(52_000m, entries[0].ResolvedProfile.AnnualGross);
+        Assert.Equal(1, entries[0].ResolvedProfile.TaxClass);
+        Assert.Equal(52_000m, entries[1].ResolvedProfile.AnnualGross);
+        Assert.Equal(4, entries[1].ResolvedProfile.TaxClass);
+    }
+
+    [Fact]
+    public void TheFirstEventCanMoveBehindTheSecond_AndTheSecondBecomesTheBaseline()
+    {
+        // Fails without the promotion: the state at 2026 was read from B's bare patch {annualGross} and the
+        // profile did not validate ("Name is required").
+        var rows = new List<RawHistoryRow>();
+        var a = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        var b = Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(60_000m));
+        var before = ProfileHistory.BuildEntries(rows, Owner).ToDictionary(x => x.Id, x => x.ResolvedProfile);
+        Assert.Equal(["annualGross"], ProfileHistory.ChangedFields(b.Patch));
+
+        var update = ProfileHistory.UpdatePatch(rows, Owner, a.Id, new DateOnly(2026, 1, 1), before[a.Id]);
+
+        Assert.NotNull(update);
+        Assert.NotNull(update.Promotion);
+        Assert.Equal(b.Id, update.Promotion.Id);
+        Assert.True(JsonNode.Parse(update.Promotion.PatchJson)!.AsObject().ContainsKey("name"), "B's patch is full");
+        Assert.Equal(["annualGross"], ProfileHistory.ChangedFields(update.Patch));
+
+        Update(rows, a.Id, new DateOnly(2026, 1, 1), "Start", before[a.Id]);
+        var after = ProfileHistory.BuildEntries(rows, Owner);
+        Assert.Equal([b.Id, a.Id], after.Select(x => x.Id));
+        Assert.Equal(before[b.Id], after[0].ResolvedProfile);
+        Assert.Equal(before[a.Id], after[1].ResolvedProfile);
     }
 
     [Fact]
@@ -73,11 +125,16 @@ public sealed class ProfileHistoryTests
         Create(rows, new DateOnly(2023, 1, 1), "salary", "Startgehalt", Profile(50_000m));
         Create(rows, new DateOnly(2026, 1, 1), "salary", "Gehaltserhöhung", Profile(55_000m));
 
-        var timeline = ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2023, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
+        var timeline = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2023, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
 
         Assert.NotNull(timeline.Summary);
         Assert.True(timeline.Points.Count > 3);
-        Assert.True(timeline.Summary.InflationPercent > 0m);
+        // Von Hand: CPI Jahresschnitt 2023 116,7 -> Juli 2026 125,6 = +7,63 %; Kaufkraft von 50.000 EUR:
+        // 50.000 x 125,6 / 116,7 = 53.813,20 EUR; nominal 50.000 -> 55.000 = +10,00 %; real 55.000 / 53.813,20 - 1 = +2,21 %.
+        Assert.Equal(7.63m, timeline.Summary.InflationPercent);
+        Assert.Equal(53_813.20m, timeline.Summary.PurchasingPowerMaintenanceGrossAnnual);
+        Assert.Equal(10.00m, timeline.Summary.NominalChangePercent);
+        Assert.Equal(2.21m, timeline.Summary.RealChangePercent);
         Assert.True(timeline.Points[^1].TaxesAnnual >= 0m);
         Assert.True(timeline.Points[^1].EmployerTotalCostAnnual > timeline.Points[^1].ContractualGrossAnnual);
     }
@@ -88,10 +145,114 @@ public sealed class ProfileHistoryTests
         var rows = new List<RawHistoryRow>();
         Create(rows, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
 
-        var timeline = ProfileHistory.BuildTimeline([rows], Owner, null, null, new DateOnly(2026, 3, 15));
+        var timeline = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], null, null, new DateOnly(2026, 3, 15));
 
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.Points[^1].Date);
+    }
+
+    [Fact]
+    public void PromotionOnDelete_IsNullForASingleRowAndForARowThatIsNotFirst()
+    {
+        var rows = new List<RawHistoryRow>();
+        var only = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, only.Id));
+
+        var second = Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(55_000m));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, second.Id));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void ATimelineThatStartsInsideTheHistory_UsesTheProfileInForceAsBaseline()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(60_000m));
+
+        var timeline = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, rows)], new DateOnly(2025, 6, 1), new DateOnly(2025, 12, 1), new DateOnly(2026, 12, 11));
+
+        Assert.Empty(timeline.Events);
+        Assert.Equal(60_000m, timeline.Summary!.BaselineGrossAnnual);
+        Assert.Equal(0m, timeline.Summary.NominalChangePercent);
+        Assert.Equal(new DateOnly(2025, 6, 1), timeline.Points[0].Date);
+    }
+
+    // ---- household timeline ----
+
+    [Fact]
+    public void TwoEqualChains_DoubleTheYearlyFigures_ButNotTheRates()
+    {
+        // Fails without the fix: the value per working hour and the marginal net of the next 100 gross were summed
+        // over the chains, so two equal chains showed double of both.
+        var one = new List<RawHistoryRow>();
+        var two = new List<RawHistoryRow>();
+        Create(one, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(two, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        var from = new DateOnly(2025, 1, 1);
+        var to = new DateOnly(2025, 6, 1);
+        var today = new DateOnly(2026, 12, 11);
+
+        var single = ProfileHistory.BuildTimeline([new HistoryChain(Owner, one)], from, to, today).Points[^1];
+        var household = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, one), new HistoryChain(OtherOwner, two)], from, to, today).Points[^1];
+
+        Assert.Equal(single.EffectiveNetValuePerWorkingHour, household.EffectiveNetValuePerWorkingHour);
+        Assert.Equal(single.MarginalNetFromNext100Gross, household.MarginalNetFromNext100Gross);
+        Assert.True(household.MarginalNetFromNext100Gross < 100m);
+        Assert.Equal(2m * single.ContractualGrossAnnual, household.ContractualGrossAnnual);
+        Assert.Equal(2m * single.FullWorthCompensationValueAnnual, household.FullWorthCompensationValueAnnual);
+    }
+
+    [Fact]
+    public void EachEventCarriesTheOwnerOfItsOwnChain()
+    {
+        // Fails without the fix: every entry of a household timeline was stamped with the one owner id passed in.
+        var one = new List<RawHistoryRow>();
+        var two = new List<RawHistoryRow>();
+        Create(one, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(two, new DateOnly(2025, 2, 1), "salary", "Start", Profile(40_000m));
+
+        var timeline = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, one), new HistoryChain(OtherOwner, two)], null, new DateOnly(2025, 6, 1), new DateOnly(2026, 12, 11));
+
+        Assert.Equal([Owner, OtherOwner], timeline.Events.Select(x => x.OwnerId));
+    }
+
+    [Fact]
+    public void AnEmptyHistory_GivesNoPointsAndNoSummary()
+    {
+        var timeline = ProfileHistory.BuildTimeline([], null, null, new DateOnly(2026, 3, 15));
+
+        Assert.Empty(timeline.Points);
+        Assert.Empty(timeline.Events);
+        Assert.Null(timeline.Summary);
+        Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
+    }
+
+    [Fact]
+    public void DatesOutsideThePriceIndexAreMarked()
+    {
+        // Fails without the fix: before 2018 and after July 2026 the index repeats its edge value (0 % inflation)
+        // and nothing said so.
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2015, 1, 1), "salary", "Start", Profile(50_000m));
+        var early = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2015, 1, 1), new DateOnly(2018, 6, 1), new DateOnly(2026, 12, 11));
+        Assert.True(early.Summary!.InflationOutsideIndex);
+        Assert.All(early.Points, p => Assert.True(p.InflationOutsideIndex));
+
+        var inside = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2018, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
+        Assert.False(inside.Summary!.InflationOutsideIndex);
+        Assert.All(inside.Points, p => Assert.False(p.InflationOutsideIndex));
+        Assert.Equal(new DateOnly(2018, 1, 1), inside.Summary.IndexKnownFrom);
+        Assert.Equal(new DateOnly(2026, 7, 31), inside.Summary.IndexKnownUntil);
+
+        var late = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2025, 1, 1), new DateOnly(2027, 1, 1), new DateOnly(2026, 12, 11));
+        Assert.True(late.Summary!.InflationOutsideIndex);
+        Assert.True(late.Summary.IndexKnownUntil < late.Summary.CurrentDate);
+        Assert.False(late.Points.First(p => p.Date == new DateOnly(2026, 7, 1)).InflationOutsideIndex);
+        Assert.True(late.Points[^1].InflationOutsideIndex);
     }
 
     // ---- company car (CompensationTimelineCompanyCarTests) ----
@@ -154,7 +315,7 @@ public sealed class ProfileHistoryTests
     // ---- helpers: what the store does with the pure methods ----
 
     private static ProfileTimeline Timeline(List<RawHistoryRow> rows) =>
-        ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2024, 1, 1), new DateOnly(2025, 12, 31), new DateOnly(2026, 12, 11));
+        ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2024, 1, 1), new DateOnly(2025, 12, 31), new DateOnly(2026, 12, 11));
 
     private static RawHistoryRow Create(List<RawHistoryRow> rows, DateOnly date, string type, string title, CompensationProfileInput profile)
     {
@@ -168,10 +329,19 @@ public sealed class ProfileHistoryTests
 
     private static void Update(List<RawHistoryRow> rows, Guid id, DateOnly date, string title, CompensationProfileInput profile)
     {
-        var patch = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
-        Assert.NotNull(patch);
+        var update = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
+        Assert.NotNull(update);
+        var patch = update.Patch;
+        if (update.Promotion is { } promotion)
+        {
+            var at = rows.FindIndex(x => x.Id == promotion.Id);
+            rows[at] = rows[at] with { Patch = JsonNode.Parse(promotion.PatchJson)! };
+        }
         var index = rows.FindIndex(x => x.Id == id);
-        var sequence = rows.Where(x => x.EffectiveDate == date && x.Id != id).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
+        // As the store does: an unchanged date keeps the place, a new date goes behind the events of that date.
+        var sequence = rows[index].EffectiveDate == date
+            ? rows[index].Sequence
+            : rows.Where(x => x.EffectiveDate == date && x.Id != id).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
         rows[index] = rows[index] with { EffectiveDate = date, Sequence = sequence, Title = title, Patch = patch };
     }
 

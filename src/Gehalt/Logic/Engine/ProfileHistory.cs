@@ -68,7 +68,10 @@ public sealed record ProfileTimelinePoint(
     decimal InflationFromBaselinePercent,
     decimal RealChangeFromBaselinePercent,
     Guid? SourceEventId,
-    string? SourceEventTitle);
+    string? SourceEventTitle,
+    // True when the baseline or this date lies outside the price index (InflationIndex.FirstKnownDate to LastKnownDate):
+    // the index is repeated there, so the inflation and real-change figures of this point are not real.
+    bool InflationOutsideIndex);
 
 public sealed record ProfileTimelineSummary(
     DateOnly BaselineDate,
@@ -82,7 +85,11 @@ public sealed record ProfileTimelineSummary(
     decimal PurchasingPowerMaintenanceGrossAnnual,
     decimal NominalChangePercent,
     decimal InflationPercent,
-    decimal RealChangePercent);
+    decimal RealChangePercent,
+    // The dates the price index knows, and whether the baseline or the current date lies outside them.
+    DateOnly IndexKnownFrom,
+    DateOnly IndexKnownUntil,
+    bool InflationOutsideIndex);
 
 public sealed record ProfileTimeline(
     DateOnly From,
@@ -91,8 +98,14 @@ public sealed record ProfileTimeline(
     IReadOnlyList<ProfileTimelinePoint> Points,
     ProfileTimelineSummary? Summary);
 
+/// <summary>One person's chain of history rows, with the person it belongs to (the owner of the entries made from it).</summary>
+public sealed record HistoryChain(Guid OwnerId, IReadOnlyList<RawHistoryRow> Rows);
+
 /// <summary>The row that becomes the first event when the first one is deleted, with its new full patch (JSON).</summary>
 public sealed record HistoryPromotion(Guid Id, string PatchJson);
+
+/// <summary>The result of <see cref="ProfileHistory.UpdatePatch"/>: the edited event's patch, and the row to promote to a full patch when the first event moved behind it (else null).</summary>
+public sealed record HistoryPatchUpdate(JsonObject Patch, HistoryPromotion? Promotion);
 
 public static class ProfileHistory
 {
@@ -107,26 +120,53 @@ public static class ProfileHistory
     /// <summary>
     /// The patch of an edited event: only what the user changed is merged into the event's own patch, so later events
     /// keep their own changes. Returns null when the event does not exist. Throws when the result is not a valid profile.
+    /// When the first event of the chain moves behind another one, that next event becomes the baseline and needs a
+    /// full patch (as on delete); it comes back as <see cref="HistoryPatchUpdate.Promotion"/> and the caller writes it in
+    /// the same transaction as the patch. The moved event's patch is then the difference to the promoted chain.
     /// </summary>
-    public static JsonObject? UpdatePatch(IReadOnlyList<RawHistoryRow> all, Guid ownerId, Guid id, DateOnly effectiveDate, CompensationProfileInput profile)
+    public static HistoryPatchUpdate? UpdatePatch(IReadOnlyList<RawHistoryRow> all, Guid ownerId, Guid id, DateOnly effectiveDate, CompensationProfileInput profile)
     {
         var currentRow = all.FirstOrDefault(x => x.Id == id);
         if (currentRow is null) return null;
 
-        var currentEntry = BuildEntries(all, ownerId).First(x => x.Id == id);
+        var entries = BuildEntries(all, ownerId);
+        var currentEntry = entries.First(x => x.Id == id);
         _ = GermanCompensationCalculator.Calculate(profile);
         var userEdits = BuildPatch(currentEntry.ResolvedProfile, profile);
-        var withoutCurrent = all.Where(x => x.Id != id).ToArray();
-        var insertionState = ResolveAtInsertion(withoutCurrent, effectiveDate);
+        var others = all.Where(x => x.Id != id)
+            .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence).ThenBy(x => x.CreatedAt)
+            .ToArray();
+
+        // The state the event sits on. With an unchanged date the event keeps its place, so only the rows before it
+        // count (the first of two events on one day starts from nothing and gets a full patch); a changed date puts
+        // it behind everything on that date, as the store does.
+        IReadOnlyList<RawHistoryRow> chain = effectiveDate == currentRow.EffectiveDate
+            ? others.Where(x => Precedes(x, currentRow)).ToArray()
+            : others;
+
+        HistoryPromotion? promotion = null;
+        if (effectiveDate != currentRow.EffectiveDate && others.Length > 0
+            && Precedes(currentRow, others[0]) && others[0].EffectiveDate <= effectiveDate)
+        {
+            // The first event moves behind the next one: the next one is the new baseline.
+            var next = others[0];
+            var fullPatch = BuildPatch(null, entries.First(x => x.Id == next.Id).ResolvedProfile);
+            promotion = new HistoryPromotion(next.Id, fullPatch.ToJsonString(JsonOptions));
+            chain = chain.Select(x => x.Id == next.Id ? x with { Patch = fullPatch } : x).ToArray();
+        }
+
+        var insertionState = ResolveAtDate(chain, effectiveDate);
         var patch = insertionState is null
             ? BuildPatch(null, profile)
-            : MergePatchObjects(currentRow.Patch.AsObject(), userEdits);
+            : promotion is not null
+                ? BuildPatch(insertionState, profile)
+                : MergePatchObjects(currentRow.Patch.AsObject(), userEdits);
 
         var validationNode = insertionState is null
             ? ApplyPatch(null, patch)
             : ApplyPatch(JsonSerializer.SerializeToNode(insertionState, JsonOptions), patch);
         _ = DeserializeProfile(validationNode);
-        return patch;
+        return new HistoryPatchUpdate(patch, promotion);
     }
 
     /// <summary>Deleting the first event makes the next one the baseline: it needs a full patch. Null when nothing has to be promoted.</summary>
@@ -140,18 +180,19 @@ public static class ProfileHistory
     }
 
     /// <summary>
-    /// The timeline of one or several chains (several = the household view: each person's own chain, only the resolved
-    /// yearly figures are summed). <paramref name="today"/> is the end when <paramref name="to"/> is not given.
+    /// The timeline of one or several chains (several = the household view: each person's own chain; yearly figures are summed,
+    /// the value per working hour is the summed value over the summed hours, and the marginal figure is the average
+    /// of the chains in force, because a rate per hour or per next 100 gross cannot be added up). <paramref name="today"/> is the end when <paramref name="to"/> is not given.
     /// </summary>
     public static ProfileTimeline BuildTimeline(
-        IReadOnlyList<IReadOnlyList<RawHistoryRow>> chains, Guid ownerId, DateOnly? from, DateOnly? to, DateOnly today)
+        IReadOnlyList<HistoryChain> chains, DateOnly? from, DateOnly? to, DateOnly today)
     {
         var end = to ?? today;
-        chains = chains.Where(x => x.Count > 0).ToArray();
+        chains = chains.Where(x => x.Rows.Count > 0).ToArray();
         if (chains.Count == 0)
             return new ProfileTimeline(from ?? end.AddYears(-1), end, [], [], null);
 
-        var allRows = chains.SelectMany(x => x)
+        var allRows = chains.SelectMany(x => x.Rows)
             .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence).ThenBy(x => x.CreatedAt)
             .ToArray();
         var earliest = allRows[0].EffectiveDate;
@@ -161,7 +202,7 @@ public static class ProfileHistory
         if (start > end) throw new ArgumentException("Timeline start cannot be after end.");
 
         var entries = chains
-            .SelectMany(chain => BuildEntries(chain, ownerId))
+            .SelectMany(chain => BuildEntries(chain.Rows, chain.OwnerId))
             .Where(x => x.EffectiveDate >= start && x.EffectiveDate <= end)
             .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence)
             .ToArray();
@@ -174,7 +215,7 @@ public static class ProfileHistory
             var covered = false;
             foreach (var chain in chains)
             {
-                var resolved = ResolveAtDate(chain, date);
+                var resolved = ResolveAtDate(chain.Rows, date);
                 if (resolved is null) continue;
                 totals = totals.Add(GermanCompensationCalculator.Calculate(WithEffectiveYear(resolved, date.Year)));
                 covered = true;
@@ -218,7 +259,8 @@ public static class ProfileHistory
                 RoundPercent(inflation),
                 RoundPercent(real),
                 point.Source?.Id,
-                point.Source?.Title);
+                point.Source?.Title,
+                !InflationIndex.IsKnown(baseline.Date) || !InflationIndex.IsKnown(point.Date));
         }).ToArray();
 
         var current = points[^1];
@@ -233,7 +275,10 @@ public static class ProfileHistory
             current.PurchasingPowerMaintenanceGrossAnnual,
             current.NominalChangeFromBaselinePercent,
             current.InflationFromBaselinePercent,
-            current.RealChangeFromBaselinePercent);
+            current.RealChangeFromBaselinePercent,
+            InflationIndex.FirstKnownDate,
+            InflationIndex.LastKnownDate,
+            current.InflationOutsideIndex);
 
         return new ProfileTimeline(start, end, entries, points, summary);
     }
@@ -269,6 +314,9 @@ public static class ProfileHistory
             state = ApplyPatch(state, row.Patch);
         return state is null ? null : DeserializeProfile(state);
     }
+
+    private static bool Precedes(RawHistoryRow a, RawHistoryRow b) =>
+        (a.EffectiveDate, a.Sequence, a.CreatedAt).CompareTo((b.EffectiveDate, b.Sequence, b.CreatedAt)) < 0;
 
     public static CompensationProfileInput? ResolveAtInsertion(IReadOnlyList<RawHistoryRow> rows, DateOnly date) => ResolveAtDate(rows, date);
 
@@ -429,14 +477,19 @@ public static class ProfileHistory
 
     private static decimal RoundPercent(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
-    /// <summary>Yearly figures summed over the chains being shown (one person, or the household).</summary>
+    /// <summary>
+    /// Figures over the chains being shown (one person, or the household): yearly figures are summed; the value per
+    /// working hour is the summed full-worth value over the summed working hours, and the marginal net of the next
+    /// 100 gross is the average over the chains, because neither rate can be added up.
+    /// </summary>
     private readonly record struct TimelineTotals(
         decimal Gross,
         decimal Net,
         decimal FullWorth,
         decimal EmployerCost,
-        decimal HourlyValue,
-        decimal Marginal,
+        decimal WorkingHours,
+        decimal MarginalSum,
+        int Chains,
         decimal Taxes,
         decimal Social,
         decimal Benefits,
@@ -445,13 +498,19 @@ public static class ProfileHistory
     {
         public static TimelineTotals Zero => default;
 
+        public decimal HourlyValue => WorkingHours <= 0m ? 0m : FullWorth / WorkingHours;
+
+        public decimal Marginal => Chains == 0 ? 0m : MarginalSum / Chains;
+
         public TimelineTotals Add(CompensationCalculationResult c) => new(
             Gross + c.ContractualGrossAnnual,
             Net + c.EstimatedCashNetAnnual,
             FullWorth + c.FullWorthCompensationValueAnnual,
             EmployerCost + c.EmployerTotalCostAnnual,
-            HourlyValue + c.EffectiveNetValuePerWorkingHour,
-            Marginal + c.MarginalNetFromNext100Gross,
+            // The calculator gives the value per hour, not the hours: hours = value / value per hour.
+            WorkingHours + (c.EffectiveNetValuePerWorkingHour > 0m ? c.FullWorthCompensationValueAnnual / c.EffectiveNetValuePerWorkingHour : 0m),
+            MarginalSum + c.MarginalNetFromNext100Gross,
+            Chains + 1,
             Taxes + TotalTaxes(c),
             Social + c.SocialInsurance.TotalAnnual,
             Benefits + c.PersonalBenefitsValueAnnual,
