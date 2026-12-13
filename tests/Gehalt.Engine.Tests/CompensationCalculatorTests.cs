@@ -8,10 +8,10 @@ public sealed class CompensationCalculatorTests
     public void IncomeTax2026_UsesTaxFreeAllowance()
     {
         Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_348m, 2026));
-        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax is reached 11 euros above the
-        // allowance (0,0011 · 914,51 = 1,006), 12.358 € still gives 0,99 -> 0.
-        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_358m, 2026));
-        Assert.True(GermanCompensationCalculator.IncomeTax(12_359m, 2026) > 0m);
+        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax is reached 8 euros above the
+        // allowance (y = 0,0008: (914,51 y + 1.400) y = 1,12); 7 euros above still give 0,98 -> 0.
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_355m, 2026));
+        Assert.True(GermanCompensationCalculator.IncomeTax(12_356m, 2026) > 0m);
     }
 
     [Fact]
@@ -566,7 +566,10 @@ public sealed class CompensationCalculatorTests
     public void Grundfreibetrag_IsTaxFreeAndTheNextEuroIsTaxed(int year, int basicAllowance)
     {
         Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(basicAllowance, year));
-        Assert.True(GermanCompensationCalculator.IncomeTax(basicAllowance + 1m, year) > 0m);
+        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax starts 8 euros above the
+        // allowance ((factor y + 1.400) y >= 1 at y = 0,0008), so the next euro alone is still 0.
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(basicAllowance + 1m, year));
+        Assert.True(GermanCompensationCalculator.IncomeTax(basicAllowance + 8m, year) > 0m);
     }
 
     [Fact]
