@@ -39,7 +39,7 @@ public static class PensionVariants
 
     public static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest request, DateOnly today)
     {
-        var side = Build(facts, request, today, out var error);
+        var side = TryBuild(facts, request, today, out var error);
         return new BavProjectionOutcome(side?.Result, error);
     }
 
@@ -56,9 +56,9 @@ public static class PensionVariants
     public static BavComparisonOutcome Compare(
         BavFacts facts, BavProjectionRequest left, BavProjectionRequest right, DateOnly today)
     {
-        var a = Build(facts, left, today, out var leftError);
+        var a = TryBuild(facts, left, today, out var leftError);
         if (a is null) return new BavComparisonOutcome(Error: leftError);
-        var b = Build(facts, right, today, out var rightError);
+        var b = TryBuild(facts, right, today, out var rightError);
         if (b is null) return new BavComparisonOutcome(Error: rightError);
 
         var capitalDelta = Round(b.ProjectedCapital) - Round(a.ProjectedCapital);
@@ -109,6 +109,10 @@ public static class PensionVariants
         // capital-only comparison would hide.
         if (!Single(a.AnnuityFactors, b.AnnuityFactors) || Round(a.GuaranteedCapital) != Round(b.GuaranteedCapital))
             causes.Add(BavDeltaCause.Guarantee);
+        // The same money and costs leave the capital equal, so an annuity that still differs can only
+        // come from the factor cover: a contract without a factor adds capital but no annuity.
+        if (causes.Count == 0 && Math.Abs(annuityDelta) > RoundingTolerance)
+            causes.Add(BavDeltaCause.Guarantee);
         if (causes.Count == 0 && (capitalDelta != 0m || annuityDelta != 0m)
             && !a.Funds.SequenceEqual(b.Funds, StringComparer.Ordinal))
             causes.Add(BavDeltaCause.InvestmentConcept);
@@ -117,6 +121,24 @@ public static class PensionVariants
     }
 
     // ---- the projection itself ----
+
+    /// <summary>
+    /// <see cref="Build"/> with the one failure the bounded inputs can still reach: a far retirement date
+    /// at a high return grows past what <c>decimal</c> holds. That is an input out of range, answered
+    /// with a code, not a crash of the whole projection.
+    /// </summary>
+    private static Side? TryBuild(BavFacts facts, BavProjectionRequest request, DateOnly today, out string? error)
+    {
+        try
+        {
+            return Build(facts, request, today, out error);
+        }
+        catch (OverflowException)
+        {
+            error = BavProjectionErrors.OutOfRange;
+            return null;
+        }
+    }
 
     private static Side? Build(BavFacts facts, BavProjectionRequest request, DateOnly today, out string? error)
     {
@@ -184,8 +206,10 @@ public static class PensionVariants
                 continue;
             }
 
+            // Due means the date is today or past. A date less than a whole month ahead is not due: it has
+            // zero months of growth and the balance is projected as it stands.
             var months = PensionProjectionCalculator.MonthsBetween(today, retirement.Value);
-            if (months <= 0)
+            if (retirement.Value <= today)
             {
                 excluded.Add(Blocked(contract, current, BavProjectionBlockers.AlreadyDue, request.ReturnPercent));
                 continue;
@@ -200,7 +224,7 @@ public static class PensionVariants
             // the whole-month rule of MonthsBetween. A cost row is charged for the whole months before
             // its AppliesUntilDate and drops out after it. Segments chain exactly like one loop would.
             var paidUp = contract.Status == BavContractStatuses.PaidUp;
-            var contributing = request.ContinueContributions && !paidUp;
+            var contributing = request.ContinueContributions && !paidUp; // paid up takes no contribution (PM)
             var capital = balance;
             var employeeAhead = 0m;
             var employerAhead = 0m;

@@ -148,6 +148,9 @@ public static class BavProjectionErrors
 
     /// <summary>A requested contract is not among the facts handed in (never answered with a smaller total).</summary>
     public const string NotFound = "not_found";
+
+    /// <summary>The request grows a capital past what a decimal holds (a far retirement date at a high return).</summary>
+    public const string OutOfRange = "out_of_range";
 }
 
 /// <summary>A projection, or the code of the refusal.</summary>

@@ -507,6 +507,96 @@ public sealed class PensionVariantsTests
         Assert.True(comparison.CapitalDelta < 0m);
     }
 
+    /// <summary>
+    /// Finding 2. Left: A (1 000, 50 a month, factor 30) + B (2 000, 288 a month, no factor); right: C
+    /// (3 000, 338 a month, factor 30); same cost 0.5 %, same retirement. Both factor sets are {30}, the
+    /// capital delta is 0 (same money), but left's annuity counts only A's capital while right's counts all of
+    /// it, so the annuity delta is not 0 and the cause is [guarantee]. Without the fix the cause was [none]
+    /// with a clear annuity delta.
+    /// </summary>
+    [Fact]
+    public void A_contract_without_a_factor_makes_an_annuity_delta_a_guarantee_difference()
+    {
+        var a = ContractWith("FAK-A", 1_000m, 50m, 0.5m, factor: 30m);
+        var b = ContractWith("FAK-B", 2_000m, 288m, 0.5m);
+        var c = ContractWith("FAK-C", 3_000m, 338m, 0.5m, factor: 30m);
+
+        var comparison = PensionVariants.Compare(Merge(a, b, c),
+            new BavProjectionRequest(ContractIds: [a.Id, b.Id]),
+            new BavProjectionRequest(ContractIds: [c.Id]), Today).Comparison!;
+
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.NotEqual(0m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.Guarantee], comparison.Cause);
+    }
+
+    /// <summary>
+    /// Finding 4. Today 2026-12-13, retirement 2027-01-01: 19 days ahead, 0 whole months. The contract is
+    /// projected with its balance untouched (Project returns it for 0 months): ProjectedCapital 5 000,
+    /// MonthsToRetirement 0, nothing excluded. Retirement equal to today stays already_due. Without the fix
+    /// 0 months meant already_due for the first date too.
+    /// </summary>
+    [Fact]
+    public void A_retirement_less_than_a_month_ahead_is_projected_and_today_is_already_due()
+    {
+        var ahead = Facts(
+            [Contract("Fast fällig", out var id, retirement: new DateOnly(2027, 1, 1))],
+            snapshots: [Snapshot(id, 5_000m)]);
+        var result = Project(ahead).Projection!;
+        var row = Assert.Single(result.Contracts);
+        Assert.Empty(result.Excluded);
+        Assert.Equal(5_000m, row.ProjectedCapital);
+        Assert.Equal(0, row.MonthsToRetirement);
+        Assert.Null(row.Blocker);
+
+        var due = Facts(
+            [Contract("Heute fällig", out var dueId, retirement: Today)],
+            snapshots: [Snapshot(dueId, 5_000m)]);
+        Assert.Equal(BavProjectionBlockers.AlreadyDue, Assert.Single(Project(due).Projection!.Excluded).Blocker);
+    }
+
+    /// <summary>
+    /// Finding 8. Status paid_up with an open contribution row of 100 and the default request: no
+    /// contribution is projected. Expected = Project(10 000, 0, 354, 5, 0), contributions ahead 0. Without
+    /// the fix 100 a month was projected for all 354 months.
+    /// </summary>
+    [Fact]
+    public void A_paid_up_contract_takes_no_contribution_even_with_an_open_row()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var facts = Facts(
+            [Contract("Beitragsfrei offen", out var id, status: "paid_up")],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions: [Contribution(id, employee: 100m)]);
+
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+
+        Assert.Equal(0m, row.EmployeeContributionsAhead);
+        Assert.Equal(Cents(calculator.Project(10_000m, 0m, 354, 5m, 0m)), row.ProjectedCapital);
+    }
+
+    /// <summary>
+    /// Finding 10. Return 100 %, retirement 90 years ahead (1 080 months), balance 10 000: 10 000 x 2^90 is
+    /// about 1.2e31, past decimal.MaxValue (7.9e28). The answer is the code out_of_range, no projection and no
+    /// exception, for a projection and for a comparison. Without the fix the OverflowException escaped.
+    /// </summary>
+    [Fact]
+    public void A_capital_past_the_decimal_range_is_an_error_code_not_a_crash()
+    {
+        var facts = Facts(
+            [Contract("Weit weg", out var id, retirement: new DateOnly(2116, 12, 13))],
+            snapshots: [Snapshot(id, 10_000m)]);
+        var request = new BavProjectionRequest(ReturnPercent: 100m);
+
+        var outcome = Project(facts, request);
+        Assert.Equal(BavProjectionErrors.OutOfRange, outcome.Error);
+        Assert.Null(outcome.Projection);
+
+        var compare = PensionVariants.Compare(facts, request, request, Today);
+        Assert.Equal(BavProjectionErrors.OutOfRange, compare.Error);
+        Assert.Null(compare.Comparison);
+    }
+
     // ---- helpers ----
 
     private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
