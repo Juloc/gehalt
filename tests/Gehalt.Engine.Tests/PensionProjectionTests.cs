@@ -422,6 +422,270 @@ public sealed class PensionVariantsTests
         Assert.Empty(result.Excluded);
     }
 
+    private static decimal Cents(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// Finding 3. Row 1: 100 a month until 2026-12-31; row 2: 120 a month from 2027-01-01. Today 2026-12-13,
+    /// retirement 2056-07-01, 10 000 at 5 %: 354 months. Month 0 (13 Dec to 13 Jan) starts under row 1, which
+    /// ends before the month is over, so it pays nothing (the whole-month rule). Months 1 to 353 start under
+    /// row 2 and pay 120 each: expected = Project(Project(10 000, 0, 1), 120, 353), contributions ahead
+    /// 120 x 353 = 42 360. Without the fix only row 1 is read, 0 months are paid and the contributions are 0.
+    /// A first row that starts next month (2027-01-01, 100 a month) gives the same shape with 100.
+    /// </summary>
+    [Fact]
+    public void A_contribution_row_that_follows_an_ended_one_is_projected()
+    {
+        var calculator = new PensionProjectionCalculator();
+
+        var facts = Facts(
+            [Contract("Nachfolger", out var id)],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions:
+            [
+                Contribution(id, employee: 100m, until: new DateOnly(2026, 12, 31)),
+                Contribution(id, employee: 120m, from: new DateOnly(2027, 1, 1))
+            ]);
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+        Assert.Equal(354, row.MonthsToRetirement);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 1, 5m, 0m), 120m, 353, 5m, 0m)), row.ProjectedCapital);
+        Assert.Equal(42_360m, row.EmployeeContributionsAhead);
+
+        var later = Facts(
+            [Contract("Später", out var laterId)],
+            snapshots: [Snapshot(laterId, 10_000m)],
+            contributions: [Contribution(laterId, employee: 100m, from: new DateOnly(2027, 1, 1))]);
+        var laterRow = Assert.Single(Project(later).Projection!.Contracts);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 1, 5m, 0m), 100m, 353, 5m, 0m)), laterRow.ProjectedCapital);
+        Assert.Equal(35_300m, laterRow.EmployeeContributionsAhead);
+    }
+
+    /// <summary>
+    /// Finding 7. Cost 1.0 % until 2027-06-30, 10 000 at 5 %, 354 months. Months 0 to 5 end on or before
+    /// 2027-06-13, inside the cost's life; month 6 ends 2027-07-13, after it. Expected =
+    /// Project(Project(10 000, 0, 6, 5, 1), 0, 348, 5, 0). CostsApplied stays today's 1.0. Without the fix the
+    /// 1.0 % is taken for all 354 months (about 31 800 instead of about 42 000).
+    /// </summary>
+    [Fact]
+    public void A_cost_that_ends_inside_the_horizon_stops_being_charged()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var contract = Contract("Kosten endet", out var id);
+        var facts = Facts([contract], [Snapshot(id, 10_000m)],
+            costs: [Cost("fund", 1.0m, id: id, until: new DateOnly(2027, 6, 30))]);
+
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+
+        Assert.Equal(1.0m, row.CostsApplied);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 6, 5m, 1m), 0m, 348, 5m, 0m)), row.ProjectedCapital);
+    }
+
+    /// <summary>
+    /// Finding 1. Left pays 100 a month to retirement (354 payments), right pays 100 a month until 2028-12-13
+    /// (24 payments); both start with 10 000 and carry cost 0.5 %, same horizon 354 months. Starting capital,
+    /// first-month contribution, horizon and costs are equal, but the plans differ from month 24 on (100
+    /// against 0), so the sides are not the same money: the expected cause is different_assumptions and no
+    /// exception. Without the fix the guard compared only the first month's 100, saw "same money", found a
+    /// capital difference of tens of thousands and threw InvalidOperationException.
+    /// </summary>
+    [Fact]
+    public void Contribution_plans_that_differ_later_are_different_assumptions_and_do_not_throw()
+    {
+        var open = Contract("Offen", out var openId);
+        var limited = Contract("Befristet", out var limitedId);
+        var facts = Facts(
+            [open, limited],
+            [Snapshot(openId, 10_000m), Snapshot(limitedId, 10_000m)],
+            [Contribution(openId, 100m), Contribution(limitedId, 100m, until: new DateOnly(2028, 12, 13))],
+            [Cost("administration_on_capital", 0.5m, id: openId), Cost("administration_on_capital", 0.5m, id: limitedId)]);
+
+        var comparison = PensionVariants.Compare(facts,
+            new BavProjectionRequest(ContractIds: [openId]),
+            new BavProjectionRequest(ContractIds: [limitedId]), Today).Comparison!;
+
+        Assert.False(comparison.SameMoneySameAssumptions);
+        Assert.Equal([BavDeltaCause.DifferentAssumptions], comparison.Cause);
+        Assert.True(comparison.CapitalDelta < 0m);
+    }
+
+    /// <summary>
+    /// Finding 2. Left: A (1 000, 50 a month, factor 30) + B (2 000, 288 a month, no factor); right: C
+    /// (3 000, 338 a month, factor 30); same cost 0.5 %, same retirement. Both factor sets are {30}, the
+    /// capital delta is 0 (same money), but left's annuity counts only A's capital while right's counts all of
+    /// it, so the annuity delta is not 0 and the cause is [guarantee]. Without the fix the cause was [none]
+    /// with a clear annuity delta.
+    /// </summary>
+    [Fact]
+    public void A_contract_without_a_factor_makes_an_annuity_delta_a_guarantee_difference()
+    {
+        var a = ContractWith("FAK-A", 1_000m, 50m, 0.5m, factor: 30m);
+        var b = ContractWith("FAK-B", 2_000m, 288m, 0.5m);
+        var c = ContractWith("FAK-C", 3_000m, 338m, 0.5m, factor: 30m);
+
+        var comparison = PensionVariants.Compare(Merge(a, b, c),
+            new BavProjectionRequest(ContractIds: [a.Id, b.Id]),
+            new BavProjectionRequest(ContractIds: [c.Id]), Today).Comparison!;
+
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.NotEqual(0m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.Guarantee], comparison.Cause);
+    }
+
+    /// <summary>
+    /// Finding 4. Today 2026-12-13, retirement 2027-01-01: 19 days ahead, 0 whole months. The contract is
+    /// projected with its balance untouched (Project returns it for 0 months): ProjectedCapital 5 000,
+    /// MonthsToRetirement 0, nothing excluded. Retirement equal to today stays already_due. Without the fix
+    /// 0 months meant already_due for the first date too.
+    /// </summary>
+    [Fact]
+    public void A_retirement_less_than_a_month_ahead_is_projected_and_today_is_already_due()
+    {
+        var ahead = Facts(
+            [Contract("Fast fällig", out var id, retirement: new DateOnly(2027, 1, 1))],
+            snapshots: [Snapshot(id, 5_000m)]);
+        var result = Project(ahead).Projection!;
+        var row = Assert.Single(result.Contracts);
+        Assert.Empty(result.Excluded);
+        Assert.Equal(5_000m, row.ProjectedCapital);
+        Assert.Equal(0, row.MonthsToRetirement);
+        Assert.Null(row.Blocker);
+
+        var due = Facts(
+            [Contract("Heute fällig", out var dueId, retirement: Today)],
+            snapshots: [Snapshot(dueId, 5_000m)]);
+        Assert.Equal(BavProjectionBlockers.AlreadyDue, Assert.Single(Project(due).Projection!.Excluded).Blocker);
+    }
+
+    /// <summary>
+    /// Finding 8. Status paid_up with an open contribution row of 100 and the default request: no
+    /// contribution is projected. Expected = Project(10 000, 0, 354, 5, 0), contributions ahead 0. Without
+    /// the fix 100 a month was projected for all 354 months.
+    /// </summary>
+    [Fact]
+    public void A_paid_up_contract_takes_no_contribution_even_with_an_open_row()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var facts = Facts(
+            [Contract("Beitragsfrei offen", out var id, status: "paid_up")],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions: [Contribution(id, employee: 100m)]);
+
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+
+        Assert.Equal(0m, row.EmployeeContributionsAhead);
+        Assert.Equal(Cents(calculator.Project(10_000m, 0m, 354, 5m, 0m)), row.ProjectedCapital);
+    }
+
+    /// <summary>
+    /// Finding 10. Return 100 %, retirement 90 years ahead (1 080 months), balance 10 000: 10 000 x 2^90 is
+    /// about 1.2e31, past decimal.MaxValue (7.9e28). The answer is the code out_of_range, no projection and no
+    /// exception, for a projection and for a comparison. Without the fix the OverflowException escaped.
+    /// </summary>
+    [Fact]
+    public void A_capital_past_the_decimal_range_is_an_error_code_not_a_crash()
+    {
+        var facts = Facts(
+            [Contract("Weit weg", out var id, retirement: new DateOnly(2116, 12, 13))],
+            snapshots: [Snapshot(id, 10_000m)]);
+        var request = new BavProjectionRequest(ReturnPercent: 100m);
+
+        var outcome = Project(facts, request);
+        Assert.Equal(BavProjectionErrors.OutOfRange, outcome.Error);
+        Assert.Null(outcome.Projection);
+
+        var compare = PensionVariants.Compare(facts, request, request, Today);
+        Assert.Equal(BavProjectionErrors.OutOfRange, compare.Error);
+        Assert.Null(compare.Comparison);
+    }
+
+    /// <summary>
+    /// Finding 12. The current snapshot (IsCurrent) has no balance, an older one has 1 000: the contract is
+    /// excluded as no_balance, because "current" decides and an old figure is never borrowed (pins the choice).
+    /// </summary>
+    [Fact]
+    public void A_current_snapshot_without_a_balance_is_no_balance_although_an_older_one_has_one()
+    {
+        var facts = Facts(
+            [Contract("Ohne aktuellen Stand", out var id)],
+            snapshots:
+            [
+                new BavSnapshotFacts(id, new DateOnly(2025, 1, 1), false, 1_000m, null, null, Created),
+                new BavSnapshotFacts(id, new DateOnly(2026, 1, 1), true, null, null, null, Created)
+            ]);
+        var excluded = Assert.Single(Project(facts).Projection!.Excluded);
+        Assert.Equal(BavProjectionBlockers.NoBalance, excluded.Blocker);
+        Assert.Null(excluded.CurrentBalance);
+    }
+
+    /// <summary>
+    /// Finding 12. A terminated contract named by id is projected: only the default selection leaves it out
+    /// (pins the choice). 1 000 at 5 % for 354 months = Project(1 000, 0, 354, 5, 0).
+    /// </summary>
+    [Fact]
+    public void An_explicitly_selected_terminated_contract_is_projected()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var facts = Facts(
+            [Contract("Gekündigt gewählt", out var id, status: "terminated")],
+            snapshots: [Snapshot(id, 1_000m)]);
+
+        var row = Assert.Single(Project(facts, new BavProjectionRequest(ContractIds: [id])).Projection!.Contracts);
+
+        Assert.Equal(Cents(calculator.Project(1_000m, 0m, 354, 5m, 0m)), row.ProjectedCapital);
+    }
+
+    /// <summary>
+    /// A contribution month is paid only while month &lt; MonthsBetween(today, ValidUntil). From 31 Jan to
+    /// 28 Feb is no whole month (AddMonths would clamp to 28 Feb and pay one), 15 Jan to 15 Mar is two.
+    /// </summary>
+    [Theory]
+    [InlineData(2027, 1, 31, 2027, 2, 28, 0)]
+    [InlineData(2027, 1, 15, 2027, 3, 15, 2)]
+    public void A_contribution_month_is_paid_only_by_the_whole_month_rule(
+        int ty, int tm, int td, int uy, int um, int ud, int paid)
+    {
+        var facts = Facts(
+            [Contract("Befristet", out var id)],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions: [Contribution(id, employee: 100m, until: new DateOnly(uy, um, ud))]);
+
+        var outcome = PensionVariants.Project(facts, new BavProjectionRequest(ReturnPercent: 5m), new DateOnly(ty, tm, td));
+
+        Assert.Equal(paid * 100m, Assert.Single(outcome.Projection!.Contracts).EmployeeContributionsAhead);
+    }
+
+    /// <summary>
+    /// Finding 12. The cause investment_concept. Left: A (0.30, factor 30) + B (0.50, no factor); right: C
+    /// (0.80, factor 30); no costs, no contributions, 354 months at 5 %, growth 1.05^29.5 = about 4.2175.
+    /// Same money and costs, capital delta 0. Annuity: left A only, 0.30 x 4.2175 / 10 000 x 30 = 0.0038 (0.00);
+    /// right 0.80 x 4.2175 / 10 000 x 30 = 0.0101 (0.01); delta 0.01, inside the rounding tolerance, so no
+    /// guarantee cause. The funds differ (A and C hold different ISINs), so the last resort names the concept.
+    /// </summary>
+    // Known limit, not wanted behaviour: see docs/reviews/2026-12-13-pension-projection.md finding 6.
+    [Fact]
+    public void A_cent_of_annuity_difference_with_different_funds_is_named_investment_concept_known_limit()
+    {
+        var a = Contract("FON-A", out var aId, factor: 30m);
+        var b = Contract("FON-B", out var bId);
+        var c = Contract("FON-C", out var cId, factor: 30m);
+        var facts = new BavFacts(
+            [a, b, c],
+            [Snapshot(aId, 0.30m), Snapshot(bId, 0.50m), Snapshot(cId, 0.80m)],
+            [],
+            [],
+            [
+                new BavAllocationFacts(aId, new DateOnly(2026, 1, 1), "EXAMPLE0001", null, 100m, 0.2m),
+                new BavAllocationFacts(cId, new DateOnly(2026, 1, 1), "EXAMPLE0002", null, 100m, 0.2m)
+            ]);
+
+        var comparison = PensionVariants.Compare(facts,
+            new BavProjectionRequest(ContractIds: [aId, bId]),
+            new BavProjectionRequest(ContractIds: [cId]), Today).Comparison!;
+
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.Equal(0.01m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.InvestmentConcept], comparison.Cause);
+    }
+
     // ---- helpers ----
 
     private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
@@ -440,8 +704,8 @@ public sealed class PensionVariantsTests
         new(id, new DateOnly(2026, 1, 1), true, balance, guaranteedCapital, guaranteedAnnuity, Created);
 
     private static BavContributionFacts Contribution(
-        Guid id, decimal employee, decimal subsidy = 0m, DateOnly? until = null) =>
-        new(id, new DateOnly(2020, 1, 1), until, "monthly", employee, 0m, subsidy, Created);
+        Guid id, decimal employee, decimal subsidy = 0m, DateOnly? until = null, DateOnly? from = null) =>
+        new(id, from ?? new DateOnly(2020, 1, 1), until, "monthly", employee, 0m, subsidy, Created);
 
     private static BavCostFacts Cost(
         string kind, decimal percent, Guid? id = null, bool estimated = false, string timing = "ongoing",

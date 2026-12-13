@@ -39,7 +39,7 @@ public static class PensionVariants
 
     public static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest request, DateOnly today)
     {
-        var side = Build(facts, request, today, out var error);
+        var side = TryBuild(facts, request, today, out var error);
         return new BavProjectionOutcome(side?.Result, error);
     }
 
@@ -56,20 +56,21 @@ public static class PensionVariants
     public static BavComparisonOutcome Compare(
         BavFacts facts, BavProjectionRequest left, BavProjectionRequest right, DateOnly today)
     {
-        var a = Build(facts, left, today, out var leftError);
+        var a = TryBuild(facts, left, today, out var leftError);
         if (a is null) return new BavComparisonOutcome(Error: leftError);
-        var b = Build(facts, right, today, out var rightError);
+        var b = TryBuild(facts, right, today, out var rightError);
         if (b is null) return new BavComparisonOutcome(Error: rightError);
 
         var capitalDelta = Round(b.ProjectedCapital) - Round(a.ProjectedCapital);
         var annuityDelta = Round(b.ProjectedAnnuity) - Round(a.ProjectedAnnuity);
 
-        // "The same money" is more than an equal contribution: an equal starting capital and an equal
+        // "The same money" is more than an equal contribution: the contribution of every month of the
+        // horizon (a plan that ends earlier is another plan), an equal starting capital and an equal
         // horizon are part of it, because a contract that runs three years longer is not the same bet.
         var sameReturn = a.Result.ReturnPercent == b.Result.ReturnPercent;
         var sameMoney = sameReturn
                         && Round(a.StartingCapital) == Round(b.StartingCapital)
-                        && Round(a.MonthlyContribution) == Round(b.MonthlyContribution)
+                        && a.ContributionPlan.Select(Round).SequenceEqual(b.ContributionPlan.Select(Round))
                         && Single(a.Horizons, b.Horizons)
                         && a.Result.Excluded.Count == 0 && b.Result.Excluded.Count == 0;
         var sameCosts = Single(a.CostPercents, b.CostPercents);
@@ -108,6 +109,10 @@ public static class PensionVariants
         // capital-only comparison would hide.
         if (!Single(a.AnnuityFactors, b.AnnuityFactors) || Round(a.GuaranteedCapital) != Round(b.GuaranteedCapital))
             causes.Add(BavDeltaCause.Guarantee);
+        // The same money and costs leave the capital equal, so an annuity that still differs can only
+        // come from the factor cover: a contract without a factor adds capital but no annuity.
+        if (causes.Count == 0 && Math.Abs(annuityDelta) > RoundingTolerance)
+            causes.Add(BavDeltaCause.Guarantee);
         if (causes.Count == 0 && (capitalDelta != 0m || annuityDelta != 0m)
             && !a.Funds.SequenceEqual(b.Funds, StringComparer.Ordinal))
             causes.Add(BavDeltaCause.InvestmentConcept);
@@ -116,6 +121,24 @@ public static class PensionVariants
     }
 
     // ---- the projection itself ----
+
+    /// <summary>
+    /// <see cref="Build"/> with the one failure the bounded inputs can still reach: a far retirement date
+    /// at a high return grows past what <c>decimal</c> holds. That is an input out of range, answered
+    /// with a code, not a crash of the whole projection.
+    /// </summary>
+    private static Side? TryBuild(BavFacts facts, BavProjectionRequest request, DateOnly today, out string? error)
+    {
+        try
+        {
+            return Build(facts, request, today, out error);
+        }
+        catch (OverflowException)
+        {
+            error = BavProjectionErrors.OutOfRange;
+            return null;
+        }
+    }
 
     private static Side? Build(BavFacts facts, BavProjectionRequest request, DateOnly today, out string? error)
     {
@@ -159,7 +182,7 @@ public static class PensionVariants
         var totalProjectedCapital = 0m;
         var totalGuaranteedAnnuity = 0m;
         var totalProjectedAnnuity = 0m;
-        var totalMonthlyContribution = 0m;
+        var plan = new List<decimal>();
         var costPercents = new SortedSet<decimal>();
         var horizons = new SortedSet<int>();
         var annuityFactors = new SortedSet<decimal>();
@@ -183,43 +206,55 @@ public static class PensionVariants
                 continue;
             }
 
+            // Due means the date is today or past. A date less than a whole month ahead is not due: it has
+            // zero months of growth and the balance is projected as it stands.
             var months = PensionProjectionCalculator.MonthsBetween(today, retirement.Value);
-            if (months <= 0)
+            if (retirement.Value <= today)
             {
                 excluded.Add(Blocked(contract, current, BavProjectionBlockers.AlreadyDue, request.ReturnPercent));
                 continue;
             }
 
+            // What the contract shows today: the figure reported as CostsApplied.
             var (costPercent, costsIncludeEstimates) = Costs(facts.Costs, contract, today);
 
-            var running = request.ContinueContributions
-                ? Running(facts.Contributions, contract.Id, today)
-                : null;
-            var perYear = BavContributionCycles.PaymentsPerYear(running?.Cycle);
-            var monthlyFactor = perYear == 0 ? 0m : perYear / 12m;
+            // The horizon is projected in segments of equal months. A month takes the contribution row in
+            // force at its start (a row that ends and has a successor, or one that starts later, is read
+            // in the month it applies) and pays only while month < MonthsBetween(today, ValidUntil), the
+            // whole-month rule (a month that ends after the row's end date is not paid, also when
+            // AddMonths clamps the day). A cost row follows the same rule with its AppliesUntilDate
+            // and drops out after it. Segments chain exactly like one loop would.
+            var paidUp = contract.Status == BavContractStatuses.PaidUp;
+            var contributing = request.ContinueContributions && !paidUp; // paid up takes no contribution (PM)
+            var capital = balance;
+            var employeeAhead = 0m;
+            var employerAhead = 0m;
+            while (plan.Count < months) plan.Add(0m);
 
-            var employeeMonthly = (running?.EmployeeAmount ?? 0m) * monthlyFactor;
-            var employerMonthly = ((running?.EmployerAmount ?? 0m) + (running?.EmployerSubsidyAmount ?? 0m)) * monthlyFactor;
-            var monthly = employeeMonthly + employerMonthly;
+            var month = 0;
+            while (month < months)
+            {
+                var (employee, employer, segmentCost) = MonthState(facts, contract, contributing, today, month);
+                var end = month + 1;
+                while (end < months && MonthState(facts, contract, contributing, today, end) == (employee, employer, segmentCost))
+                    end++;
 
-            // A contribution arrangement with an end date stops paying then; the capital keeps
-            // developing on its own for the rest of the horizon.
-            var payingMonths = running?.ValidUntil is { } until
-                ? Math.Min(months, PensionProjectionCalculator.MonthsBetween(today, until))
-                : months;
+                capital = Calculator.Project(capital, employee + employer, end - month, request.ReturnPercent, segmentCost);
+                employeeAhead += employee * (end - month);
+                employerAhead += employer * (end - month);
+                for (var index = month; index < end; index++) plan[index] += employee + employer;
+                costPercents.Add(segmentCost);
+                month = end;
+            }
+            if (months == 0) costPercents.Add(costPercent);
 
-            var projected = Calculator.Project(balance, monthly, payingMonths, request.ReturnPercent, costPercent);
-            if (payingMonths < months)
-                projected = Calculator.Project(projected, 0m, months - payingMonths, request.ReturnPercent, costPercent);
+            var projected = capital;
 
             // Per 10 000 of capital: the factor is what the contract promises per unit, and without one
             // there is no honest way from a capital sum to a monthly pension.
             var projectedAnnuity = contract.GuaranteedAnnuityFactor is { } factor
                 ? projected / 10_000m * factor
                 : (decimal?)null;
-
-            var employeeAhead = employeeMonthly * payingMonths;
-            var employerAhead = employerMonthly * payingMonths;
 
             included.Add(new BavContractProjection(
                 contract.Id,
@@ -242,8 +277,6 @@ public static class PensionVariants
             totalGuaranteedAnnuity += current.GuaranteedMonthlyAnnuity ?? 0m;
             totalProjectedCapital += projected;
             totalProjectedAnnuity += projectedAnnuity ?? 0m;
-            totalMonthlyContribution += monthly;
-            costPercents.Add(costPercent);
             horizons.Add(months);
             if (contract.GuaranteedAnnuityFactor is { } stated) annuityFactors.Add(stated);
             funds.AddRange(Funds(facts.Allocations, contract.Id));
@@ -264,7 +297,7 @@ public static class PensionVariants
         return new Side(
             result,
             totalBalance,
-            totalMonthlyContribution,
+            plan,
             totalProjectedCapital,
             totalProjectedAnnuity,
             totalGuaranteedCapital,
@@ -284,18 +317,24 @@ public static class PensionVariants
     /// rather than a hope.
     ///
     /// Effektivkosten is an aggregate <b>over</b> the other kinds, so it replaces their sum instead of
-    /// joining it. Where it is absent the newest row per kind is summed — newest per kind, because two
+    /// joining it. A row counts when it still applies on <paramref name="today"/> (the date the caller asks
+    /// about: today for the figure shown). With <paramref name="wholeMonth"/> a row counts for month
+    /// <c>Month</c> of the projection only while that month is a whole month before its end date
+    /// (<c>MonthsBetween</c>), the same rule that lets a contribution month be paid. Where it
+    /// is absent the newest row per kind is summed — newest per kind, because two
     /// dated rows for the same kind are a correction and its predecessor, not two costs.
     /// </summary>
     private static (decimal Percent, bool IncludesEstimates) Costs(
-        IEnumerable<BavCostFacts> costs, BavContractFacts contract, DateOnly today)
+        IEnumerable<BavCostFacts> costs, BavContractFacts contract, DateOnly today, (DateOnly From, int Month)? wholeMonth = null)
     {
         var paidUp = contract.Status == BavContractStatuses.PaidUp;
         var applicable = costs.Where(row => row.ContractId == contract.Id
                                             && row.Basis == BavCostTerms.PercentOfCapital
                                             && row.Percent is not null
                                             && row.Timing != BavCostTerms.Incurred
-                                            && (row.AppliesUntilDate is null || row.AppliesUntilDate >= today)
+                                            && (row.AppliesUntilDate is null || (wholeMonth is { } w
+                                                ? w.Month < PensionProjectionCalculator.MonthsBetween(w.From, row.AppliesUntilDate.Value)
+                                                : row.AppliesUntilDate >= today))
                                             && (!paidUp || row.ContinuesWhenPaidUp))
             .ToList();
         if (applicable.Count == 0) return (0m, false);
@@ -318,6 +357,27 @@ public static class PensionVariants
         // An estimate is applied AND reported as one. Leaving it out would understate the cost, which
         // is the direction that flatters the projection.
         return (used.Sum(row => row.Percent ?? 0m), used.Any(row => row.IsEstimated));
+    }
+
+    /// <summary>
+    /// What one month of the horizon looks like: the employee and the employer part of the monthly
+    /// contribution paid in it, and the capital cost charged in it. Month <c>month</c> starts
+    /// <c>today + month</c> months and ends one month later.
+    /// </summary>
+    private static (decimal Employee, decimal Employer, decimal Cost) MonthState(
+        BavFacts facts, BavContractFacts contract, bool contributing, DateOnly today, int month)
+    {
+        var start = today.AddMonths(month);
+        var end = today.AddMonths(month + 1);
+        var cost = Costs(facts.Costs, contract, end, (today, month)).Percent;
+
+        var row = contributing ? Running(facts.Contributions, contract.Id, start) : null;
+        if (row is null || (row.ValidUntil is { } until && month >= PensionProjectionCalculator.MonthsBetween(today, until))) return (0m, 0m, cost);
+
+        var monthlyFactor = BavContributionCycles.PaymentsPerYear(row.Cycle) / 12m;
+        return (row.EmployeeAmount * monthlyFactor,
+            (row.EmployerAmount + row.EmployerSubsidyAmount) * monthlyFactor,
+            cost);
     }
 
     private static BavContractProjection Blocked(
@@ -390,7 +450,7 @@ public static class PensionVariants
     private sealed record Side(
         BavProjectionResult Result,
         decimal StartingCapital,
-        decimal MonthlyContribution,
+        IReadOnlyList<decimal> ContributionPlan,
         decimal ProjectedCapital,
         decimal ProjectedAnnuity,
         decimal GuaranteedCapital,
