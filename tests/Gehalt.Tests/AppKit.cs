@@ -38,7 +38,7 @@ internal sealed class AppKit : IAsyncDisposable
     public WebApplication App { get; private set; } = null!;
     public HttpClient Client { get; private set; } = null!;
 
-    public static async Task<AppKit> StartAsync(bool background = true)
+    public static async Task<AppKit> StartAsync(bool background = true, Action<WebApplicationBuilder>? configure = null)
     {
         var admin = Database();
         var kit = new AppKit();
@@ -53,6 +53,7 @@ internal sealed class AppKit : IAsyncDisposable
             b.WebHost.UseTestServer();
             // the test server knows no client address: every request comes from the same made-up one, as it would from one browser
             b.Services.AddTransient<IStartupFilter, ClientFilter>();
+            configure?.Invoke(b);
             if (!background && BackgroundWork.Length > 0) b.Host.UseServiceProviderFactory(new WithoutBackgroundWork(BackgroundWork));
         });
         await GehaltHost.StartAsync(kit.App);

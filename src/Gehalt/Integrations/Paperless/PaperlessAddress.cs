@@ -24,9 +24,11 @@ public static class PaperlessAddress
         if (!Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri)) return null;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
         if (uri.Host.Length == 0 || uri.UserInfo.Length > 0 || uri.AbsolutePath.Any(char.IsControl)) return null;
+        // "localhost" is this machine whatever it resolves to; other names are judged when the connection is made
+        if (uri.IdnHost.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)) return null;
         var plain = uri.Scheme == Uri.UriSchemeHttp;
         // a literal address can be judged now; a name is judged when the connection is made
-        if (IPAddress.TryParse(uri.IdnHost, out var literal) && Judge([literal], plain).Length == 0) return null;
+        if (IPAddress.TryParse(uri.DnsSafeHost, out var literal) && Judge([literal], plain).Length == 0) return null;
         var builder = new UriBuilder(uri) { Query = "", Fragment = "" };
         if (!builder.Path.EndsWith('/')) builder.Path += "/";
         return builder.Uri;

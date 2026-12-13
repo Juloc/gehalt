@@ -8,16 +8,19 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Gehalt.Tests;
 
 /// <summary>One app for all salary tests of a class (a start costs the migrations), and the calls of a signed-in person to its JSON doors: the cookie, the Origin and <c>X-Base: 1</c> a changing request carries.</summary>
-public sealed class SalaryApp : IAsyncLifetime
+public class SalaryApp : IAsyncLifetime
 {
     private AppKit? _kit;
 
     public async ValueTask InitializeAsync()
     {
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AppKit.DatabaseVariable))) _kit = await AppKit.StartAsync(background: false);
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AppKit.DatabaseVariable))) _kit = await AppKit.StartAsync(background: false, Configure);
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>What a test class of its own changes in the host before it starts (a fake of the Paperless, a place for the files); nothing by default.</summary>
+    protected virtual void Configure(Microsoft.AspNetCore.Builder.WebApplicationBuilder builder) { }
+
+    public virtual async ValueTask DisposeAsync()
     {
         if (_kit is not null) await _kit.DisposeAsync();
     }
@@ -38,12 +41,12 @@ public sealed class SalaryApp : IAsyncLifetime
         return new Person(this, id, token);
     }
 
-    /// <summary>The JSON doors the app declares under /api/salary, as "METHOD path?query" (the query names are the plain input values of a GET that the path does not carry).</summary>
-    public IReadOnlyList<string> Doors()
+    /// <summary>The JSON doors the app declares under /api/salary (or under <paramref name="prefix"/>), as "METHOD path?query" (the query names are the plain input values of a GET that the path does not carry).</summary>
+    public IReadOnlyList<string> Doors(string prefix = "/api/salary/")
     {
         var options = Kit.App.Services.GetRequiredService<BaseAppOptions>();
         return ServiceEndpoints.Declared(Kit.App.Services, options.Doors)
-            .Where(e => e.Path.StartsWith("/api/salary/", StringComparison.Ordinal))
+            .Where(e => e.Path.StartsWith(prefix, StringComparison.Ordinal))
             .Select(e =>
             {
                 var (input, _) = ServiceTypesOf(e.Service);
