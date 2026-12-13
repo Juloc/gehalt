@@ -129,7 +129,12 @@ public sealed class ProfileHistoryTests
 
         Assert.NotNull(timeline.Summary);
         Assert.True(timeline.Points.Count > 3);
-        Assert.True(timeline.Summary.InflationPercent > 0m);
+        // Von Hand: CPI Jahresschnitt 2023 116,7 -> Juli 2026 125,6 = +7,63 %; Kaufkraft von 50.000 EUR:
+        // 50.000 x 125,6 / 116,7 = 53.813,20 EUR; nominal 50.000 -> 55.000 = +10,00 %; real 55.000 / 53.813,20 - 1 = +2,21 %.
+        Assert.Equal(7.63m, timeline.Summary.InflationPercent);
+        Assert.Equal(53_813.20m, timeline.Summary.PurchasingPowerMaintenanceGrossAnnual);
+        Assert.Equal(10.00m, timeline.Summary.NominalChangePercent);
+        Assert.Equal(2.21m, timeline.Summary.RealChangePercent);
         Assert.True(timeline.Points[^1].TaxesAnnual >= 0m);
         Assert.True(timeline.Points[^1].EmployerTotalCostAnnual > timeline.Points[^1].ContractualGrossAnnual);
     }
@@ -144,6 +149,34 @@ public sealed class ProfileHistoryTests
 
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.Points[^1].Date);
+    }
+
+    [Fact]
+    public void PromotionOnDelete_IsNullForASingleRowAndForARowThatIsNotFirst()
+    {
+        var rows = new List<RawHistoryRow>();
+        var only = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, only.Id));
+
+        var second = Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(55_000m));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, second.Id));
+        Assert.Null(ProfileHistory.PromotionOnDelete(rows, Owner, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void ATimelineThatStartsInsideTheHistory_UsesTheProfileInForceAsBaseline()
+    {
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(60_000m));
+
+        var timeline = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, rows)], new DateOnly(2025, 6, 1), new DateOnly(2025, 12, 1), new DateOnly(2026, 12, 11));
+
+        Assert.Empty(timeline.Events);
+        Assert.Equal(60_000m, timeline.Summary!.BaselineGrossAnnual);
+        Assert.Equal(0m, timeline.Summary.NominalChangePercent);
+        Assert.Equal(new DateOnly(2025, 6, 1), timeline.Points[0].Date);
     }
 
     // ---- household timeline ----
