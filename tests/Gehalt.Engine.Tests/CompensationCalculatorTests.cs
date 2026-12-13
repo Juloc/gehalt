@@ -1107,6 +1107,28 @@ public sealed class CompensationCalculatorTests
             tax.EstimatedChurchTaxAnnual);
     }
 
+    // Finding 2. §3 Nr. 63 EStG (8 %) and §1 Abs. 1 Nr. 9 SvEV (4 %) cover employer plus employee contributions, the
+    // employer's first. 2027 ceiling 106.200: limits 8.496 / 4.248. Employer 400 + employee 400 per month = 4.800 each:
+    // employee tax-free 8.496 - 4.800 = 3.696; employee SV-free max(0, 4.248 - 4.800) = 0; the employer's part
+    // 4.800 - 4.248 = 552 is SV-liable. SV base 60.000 + 552 = 60.552, pension 9,3 % = 5.631,34.
+    // Fails without the fix: the employee's 4.248 counted as SV-free (base 55.752, pension 5.184,94).
+    [Fact]
+    public void Bav_LimitsCoverTheEmployersContributionFirst()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxYear = 2027,
+            OccupationalPension = new OccupationalPensionInput(
+                EmployeeContributionMonthly: 400m, EmployerContributionMonthly: 400m)
+        };
+
+        var result = GermanCompensationCalculator.Calculate(profile);
+
+        Assert.Equal(3_696m, result.OccupationalPension.TaxExemptEmployeeContributionAnnual);
+        Assert.Equal(0m, result.OccupationalPension.SocialInsuranceExemptEmployeeContributionAnnual);
+        Assert.Equal(5_631.34m, result.SocialInsurance.PensionAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,

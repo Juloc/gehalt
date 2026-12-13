@@ -104,8 +104,10 @@ public static class GermanCompensationCalculator
             // §3 Nr. 63 EStG / §1 SvEV limits are annual amounts that monthly payroll applies as 1/12 per
             // month, so a partial year gets its proportional share of them — the same pro-rating the payroll
             // base below uses.
-            RoundMoney(Math.Min(bavEmployeeAnnual, year.BavTaxFreeLimit * employmentShare)),
-            RoundMoney(Math.Min(bavEmployeeAnnual, year.BavSocialFreeLimit * employmentShare)),
+            // The limits cover the employer's contribution first (§3 Nr. 63 EStG "insgesamt", §1 Abs. 1 Nr. 9 SvEV
+            // "insgesamt"), the employee's part gets what is left.
+            RoundMoney(Math.Min(bavEmployeeAnnual, Math.Max(0m, year.BavTaxFreeLimit * employmentShare - bavEmployerAnnual))),
+            RoundMoney(Math.Min(bavEmployeeAnnual, Math.Max(0m, year.BavSocialFreeLimit * employmentShare - bavEmployerAnnual))),
             RoundMoney(netSacrifice),
             RoundMoney(totalInvested),
             netSacrifice <= 0m ? 0m : Math.Round(totalInvested / netSacrifice, 3),
@@ -295,8 +297,15 @@ public static class GermanCompensationCalculator
         var carTaxable = CompanyCarTaxableBenefitAnnual(car);
         var otherTaxableBenefits = benefits.Sum(b => Math.Max(0m, b.TaxableBenefitMonthly) * 12m);
         var bavEmployee = Math.Max(0m, pension.EmployeeContributionMonthly * 12m);
-        var taxExemptBav = Math.Min(bavEmployee, year.BavTaxFreeLimit);
-        var socialExemptBav = Math.Min(bavEmployee, year.BavSocialFreeLimit);
+        // The 8 % (§3 Nr. 63 EStG) and 4 % (§1 Abs. 1 Nr. 9 SvEV) limits cover employer and employee contributions
+        // together, the employer's first (BMF 12 Aug 2021): the employee's part is free only up to what is left, and
+        // the employer's part above a limit is taxable / SV-liable. Valid for Direktversicherung, Pensionskasse and
+        // Pensionsfonds; a Direktzusage cannot be told apart here.
+        var bavEmployer = Math.Max(0m, pension.EmployerContributionMonthly * 12m);
+        var taxExemptBav = Math.Min(bavEmployee, Math.Max(0m, year.BavTaxFreeLimit - bavEmployer));
+        var socialExemptBav = Math.Min(bavEmployee, Math.Max(0m, year.BavSocialFreeLimit - bavEmployer));
+        var employerBavTaxable = Math.Max(0m, bavEmployer - year.BavTaxFreeLimit);
+        var employerBavSocial = Math.Max(0m, bavEmployer - year.BavSocialFreeLimit);
 
         // One-off special payments for the year (Weihnachtsgeld, Corona-Prämie, …). Each can be independently
         // tax-free and/or SV-free, so a tax- and SV-free payment reaches net in full while a normal one is
@@ -307,8 +316,8 @@ public static class GermanCompensationCalculator
         var oneOffTaxable = oneOff.Where(p => p.Taxable).Sum(p => Math.Max(0m, p.Amount));
         var oneOffSocial = oneOff.Where(p => p.SocialInsuranceLiable).Sum(p => Math.Max(0m, p.Amount));
 
-        var recurringTaxBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - taxExemptBav);
-        var recurringSocialBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - socialExemptBav);
+        var recurringTaxBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - taxExemptBav) + employerBavTaxable;
+        var recurringSocialBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - socialExemptBav) + employerBavSocial;
 
         // Social insurance is linear up to the Beitragsbemessungsgrenze, and payroll applies that ceiling per
         // month (1/12 of the annual BBG). Scaling base AND ceiling by the same share therefore reproduces
