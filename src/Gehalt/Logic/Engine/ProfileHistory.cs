@@ -91,6 +91,9 @@ public sealed record ProfileTimeline(
     IReadOnlyList<ProfileTimelinePoint> Points,
     ProfileTimelineSummary? Summary);
 
+/// <summary>One person's chain of history rows, with the person it belongs to (the owner of the entries made from it).</summary>
+public sealed record HistoryChain(Guid OwnerId, IReadOnlyList<RawHistoryRow> Rows);
+
 /// <summary>The row that becomes the first event when the first one is deleted, with its new full patch (JSON).</summary>
 public sealed record HistoryPromotion(Guid Id, string PatchJson);
 
@@ -170,18 +173,19 @@ public static class ProfileHistory
     }
 
     /// <summary>
-    /// The timeline of one or several chains (several = the household view: each person's own chain, only the resolved
-    /// yearly figures are summed). <paramref name="today"/> is the end when <paramref name="to"/> is not given.
+    /// The timeline of one or several chains (several = the household view: each person's own chain; yearly figures are summed,
+    /// the value per working hour is the summed value over the summed hours, and the marginal figure is the average
+    /// of the chains in force, because a rate per hour or per next 100 gross cannot be added up). <paramref name="today"/> is the end when <paramref name="to"/> is not given.
     /// </summary>
     public static ProfileTimeline BuildTimeline(
-        IReadOnlyList<IReadOnlyList<RawHistoryRow>> chains, Guid ownerId, DateOnly? from, DateOnly? to, DateOnly today)
+        IReadOnlyList<HistoryChain> chains, DateOnly? from, DateOnly? to, DateOnly today)
     {
         var end = to ?? today;
-        chains = chains.Where(x => x.Count > 0).ToArray();
+        chains = chains.Where(x => x.Rows.Count > 0).ToArray();
         if (chains.Count == 0)
             return new ProfileTimeline(from ?? end.AddYears(-1), end, [], [], null);
 
-        var allRows = chains.SelectMany(x => x)
+        var allRows = chains.SelectMany(x => x.Rows)
             .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence).ThenBy(x => x.CreatedAt)
             .ToArray();
         var earliest = allRows[0].EffectiveDate;
@@ -191,7 +195,7 @@ public static class ProfileHistory
         if (start > end) throw new ArgumentException("Timeline start cannot be after end.");
 
         var entries = chains
-            .SelectMany(chain => BuildEntries(chain, ownerId))
+            .SelectMany(chain => BuildEntries(chain.Rows, chain.OwnerId))
             .Where(x => x.EffectiveDate >= start && x.EffectiveDate <= end)
             .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence)
             .ToArray();
@@ -204,7 +208,7 @@ public static class ProfileHistory
             var covered = false;
             foreach (var chain in chains)
             {
-                var resolved = ResolveAtDate(chain, date);
+                var resolved = ResolveAtDate(chain.Rows, date);
                 if (resolved is null) continue;
                 totals = totals.Add(GermanCompensationCalculator.Calculate(WithEffectiveYear(resolved, date.Year)));
                 covered = true;
@@ -462,14 +466,19 @@ public static class ProfileHistory
 
     private static decimal RoundPercent(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
-    /// <summary>Yearly figures summed over the chains being shown (one person, or the household).</summary>
+    /// <summary>
+    /// Figures over the chains being shown (one person, or the household): yearly figures are summed; the value per
+    /// working hour is the summed full-worth value over the summed working hours, and the marginal net of the next
+    /// 100 gross is the average over the chains, because neither rate can be added up.
+    /// </summary>
     private readonly record struct TimelineTotals(
         decimal Gross,
         decimal Net,
         decimal FullWorth,
         decimal EmployerCost,
-        decimal HourlyValue,
-        decimal Marginal,
+        decimal WorkingHours,
+        decimal MarginalSum,
+        int Chains,
         decimal Taxes,
         decimal Social,
         decimal Benefits,
@@ -478,13 +487,19 @@ public static class ProfileHistory
     {
         public static TimelineTotals Zero => default;
 
+        public decimal HourlyValue => WorkingHours <= 0m ? 0m : FullWorth / WorkingHours;
+
+        public decimal Marginal => Chains == 0 ? 0m : MarginalSum / Chains;
+
         public TimelineTotals Add(CompensationCalculationResult c) => new(
             Gross + c.ContractualGrossAnnual,
             Net + c.EstimatedCashNetAnnual,
             FullWorth + c.FullWorthCompensationValueAnnual,
             EmployerCost + c.EmployerTotalCostAnnual,
-            HourlyValue + c.EffectiveNetValuePerWorkingHour,
-            Marginal + c.MarginalNetFromNext100Gross,
+            // The calculator gives the value per hour, not the hours: hours = value / value per hour.
+            WorkingHours + (c.EffectiveNetValuePerWorkingHour > 0m ? c.FullWorthCompensationValueAnnual / c.EffectiveNetValuePerWorkingHour : 0m),
+            MarginalSum + c.MarginalNetFromNext100Gross,
+            Chains + 1,
             Taxes + TotalTaxes(c),
             Social + c.SocialInsurance.TotalAnnual,
             Benefits + c.PersonalBenefitsValueAnnual,

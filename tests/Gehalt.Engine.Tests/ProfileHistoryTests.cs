@@ -10,6 +10,7 @@ namespace Gehalt.Engine.Tests;
 public sealed class ProfileHistoryTests
 {
     private static readonly Guid Owner = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    private static readonly Guid OtherOwner = Guid.Parse("00000000-0000-0000-0000-000000000002");
     private static readonly CompanyCarInput Car = new(Enabled: true, ListPrice: 50_000m, OneWayCommuteKm: 20m);
 
     // ---- history (CompensationHistoryIntegrationTests) ----
@@ -124,7 +125,7 @@ public sealed class ProfileHistoryTests
         Create(rows, new DateOnly(2023, 1, 1), "salary", "Startgehalt", Profile(50_000m));
         Create(rows, new DateOnly(2026, 1, 1), "salary", "Gehaltserhöhung", Profile(55_000m));
 
-        var timeline = ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2023, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
+        var timeline = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2023, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
 
         Assert.NotNull(timeline.Summary);
         Assert.True(timeline.Points.Count > 3);
@@ -139,10 +140,62 @@ public sealed class ProfileHistoryTests
         var rows = new List<RawHistoryRow>();
         Create(rows, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
 
-        var timeline = ProfileHistory.BuildTimeline([rows], Owner, null, null, new DateOnly(2026, 3, 15));
+        var timeline = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], null, null, new DateOnly(2026, 3, 15));
 
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.Points[^1].Date);
+    }
+
+    // ---- household timeline ----
+
+    [Fact]
+    public void TwoEqualChains_DoubleTheYearlyFigures_ButNotTheRates()
+    {
+        // Fails without the fix: the value per working hour and the marginal net of the next 100 gross were summed
+        // over the chains, so two equal chains showed double of both.
+        var one = new List<RawHistoryRow>();
+        var two = new List<RawHistoryRow>();
+        Create(one, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(two, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        var from = new DateOnly(2025, 1, 1);
+        var to = new DateOnly(2025, 6, 1);
+        var today = new DateOnly(2026, 12, 11);
+
+        var single = ProfileHistory.BuildTimeline([new HistoryChain(Owner, one)], from, to, today).Points[^1];
+        var household = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, one), new HistoryChain(OtherOwner, two)], from, to, today).Points[^1];
+
+        Assert.Equal(single.EffectiveNetValuePerWorkingHour, household.EffectiveNetValuePerWorkingHour);
+        Assert.Equal(single.MarginalNetFromNext100Gross, household.MarginalNetFromNext100Gross);
+        Assert.True(household.MarginalNetFromNext100Gross < 100m);
+        Assert.Equal(2m * single.ContractualGrossAnnual, household.ContractualGrossAnnual);
+        Assert.Equal(2m * single.FullWorthCompensationValueAnnual, household.FullWorthCompensationValueAnnual);
+    }
+
+    [Fact]
+    public void EachEventCarriesTheOwnerOfItsOwnChain()
+    {
+        // Fails without the fix: every entry of a household timeline was stamped with the one owner id passed in.
+        var one = new List<RawHistoryRow>();
+        var two = new List<RawHistoryRow>();
+        Create(one, new DateOnly(2025, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(two, new DateOnly(2025, 2, 1), "salary", "Start", Profile(40_000m));
+
+        var timeline = ProfileHistory.BuildTimeline(
+            [new HistoryChain(Owner, one), new HistoryChain(OtherOwner, two)], null, new DateOnly(2025, 6, 1), new DateOnly(2026, 12, 11));
+
+        Assert.Equal([Owner, OtherOwner], timeline.Events.Select(x => x.OwnerId));
+    }
+
+    [Fact]
+    public void AnEmptyHistory_GivesNoPointsAndNoSummary()
+    {
+        var timeline = ProfileHistory.BuildTimeline([], null, null, new DateOnly(2026, 3, 15));
+
+        Assert.Empty(timeline.Points);
+        Assert.Empty(timeline.Events);
+        Assert.Null(timeline.Summary);
+        Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
     }
 
     // ---- company car (CompensationTimelineCompanyCarTests) ----
@@ -205,7 +258,7 @@ public sealed class ProfileHistoryTests
     // ---- helpers: what the store does with the pure methods ----
 
     private static ProfileTimeline Timeline(List<RawHistoryRow> rows) =>
-        ProfileHistory.BuildTimeline([rows], Owner, new DateOnly(2024, 1, 1), new DateOnly(2025, 12, 31), new DateOnly(2026, 12, 11));
+        ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2024, 1, 1), new DateOnly(2025, 12, 31), new DateOnly(2026, 12, 11));
 
     private static RawHistoryRow Create(List<RawHistoryRow> rows, DateOnly date, string type, string title, CompensationProfileInput profile)
     {
