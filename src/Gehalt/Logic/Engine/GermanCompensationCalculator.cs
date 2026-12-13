@@ -500,7 +500,21 @@ public static class GermanCompensationCalculator
         // plus the employee's share of the fund-specific additional contribution.
         var healthRate = year.HealthReducedEmployeeRate + AdditionalHealthEmployeeRate(input, year);
         var careRate = CareEmployeeRate(input, year);
-        return pension + healthCareBase * (healthRate + careRate);
+        var healthCare = healthCareBase * (healthRate + careRate);
+        if (year.Year <= 2025)
+        {
+            // Mindestvorsorgepauschale (§39b Abs. 2 Satz 5 Nr. 3 EStG up to 2025, PAP MVSP): at least 12 % of the wage,
+            // at most 1.900 EUR (class III 3.000 EUR) for the health and care part.
+            healthCare = Math.Max(healthCare, Math.Min(Math.Max(0m, annualGross) * 0.12m, input.TaxClass == 3 ? 3_000m : 1_900m));
+        }
+        else if (input.TaxClass != 6 && input.UnemploymentInsuranceEnabled != false)
+        {
+            // From 2026 (§39b Abs. 2 Satz 5 Nr. 3 Buchstabe e): the unemployment-insurance part counts as far as it
+            // stays, together with the health and care parts, within 1.900 EUR.
+            healthCare += Math.Max(0m, Math.Min(pensionBase * year.UnemploymentEmployeeRate, 1_900m - healthCare));
+        }
+
+        return pension + healthCare;
     }
 
     /// <param name="monthsPaid">Paid months of the year (12 = full year). The Beitragsbemessungsgrenze is a

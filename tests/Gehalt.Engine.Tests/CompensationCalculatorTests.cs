@@ -1143,6 +1143,32 @@ public sealed class CompensationCalculatorTests
         if (taxYear == 2027) Assert.DoesNotContain("PAP 2027", result.Assumptions.TaxSource);
     }
 
+    private static CompensationProfileInput LowWage(int year, decimal additionalPercent) => new(
+        Name: "LowWage", AnnualGross: 17_000m, StateCode: "BW", TaxClass: 1, TaxYear: year,
+        ChildlessCareSurcharge: true, HealthInsuranceAdditionalRatePercent: additionalPercent);
+
+    // Finding 10, up to 2025. Mindestvorsorgepauschale: min(12 % of 17.000 = 2.040, 1.900) = 1.900 for health and care.
+    // 2025, class I, childless, Zusatzbeitrag 2,5 %: KV+PV 17.000 x (0,0825 + 0,024) = 1.810,50 < 1.900, RV 17.000 x 9,3 % = 1.581.
+    // Taxable income 17.000 - 1.230 - 36 - 1.581 - 1.900 = 12.253. Fails without the fix: 12.342,50.
+    [Fact]
+    public void Vorsorgepauschale2025_LowWageGetsTheMinimum()
+    {
+        var tax = GermanCompensationCalculator.WageTax(17_000m, LowWage(2025, 2.5m));
+
+        Assert.Equal(12_253m, tax.EstimatedTaxableIncomeAnnual);
+    }
+
+    // Finding 10, from 2026 (§39b Abs. 2 Satz 5 Nr. 3 e): KV+PV 17.000 x (0,0845 + 0,024) = 1.844,50; the AV part
+    // 17.000 x 1,3 % = 221 counts only up to 1.900 - 1.844,50 = 55,50 -> 1.900. Taxable income 12.253.
+    // Fails without the fix: 12.308,50 (AV part not modelled).
+    [Fact]
+    public void Vorsorgepauschale2026_UnemploymentPartCountsUpToTheCap()
+    {
+        var tax = GermanCompensationCalculator.WageTax(17_000m, LowWage(2026, 2.9m));
+
+        Assert.Equal(12_253m, tax.EstimatedTaxableIncomeAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,
