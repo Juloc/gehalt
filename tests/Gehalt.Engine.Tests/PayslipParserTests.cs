@@ -240,4 +240,26 @@ public sealed class PayslipParserTests
     {
         Assert.Equal(144m, PayslipTextParser.Parse("RV\u00A0AN 144,00").PensionInsurance);
     }
+
+    // Review finding 5: a label inside another label put the value into the wrong field.
+    // Without the fix "AG-Zuschuss bAV 50,00" also fills the employee's bAV (label "bav"), and "bAV-Beitrag 100,00"
+    // fills unemployment insurance (label "av-beitrag", the end of "bav-beitrag").
+    [Fact]
+    public void EmployerBavLine_IsNotTheEmployeesBav()
+    {
+        var result = PayslipTextParser.Parse("AG-Zuschuss bAV 50,00");
+
+        Assert.Equal(50m, result.BavEmployer);
+        Assert.Null(result.BavEmployee);
+    }
+
+    [Fact]
+    public void BavContributionLine_IsNotUnemploymentInsurance()
+    {
+        var result = PayslipTextParser.Parse("bAV-Beitrag 100,00\nAV-Beitrag 45,50");
+
+        Assert.Equal(45.50m, result.UnemploymentInsurance);
+        Assert.Equal(100m, result.BavEmployee);
+        Assert.Null(PayslipTextParser.Parse("bAV-Beitrag 100,00").UnemploymentInsurance);
+    }
 }

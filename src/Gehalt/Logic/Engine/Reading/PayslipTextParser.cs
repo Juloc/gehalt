@@ -30,9 +30,9 @@ public static partial class PayslipTextParser
         var lines = normalized.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var detected = new List<string>();
 
-        decimal? Pick(string name, string[] labels)
+        decimal? Pick(string name, string[] labels, string[]? excluding = null, bool wordStart = false)
         {
-            var value = FindAmount(lines, labels);
+            var value = FindAmount(lines, labels, excluding, wordStart);
             if (value is not null) detected.Add(name);
             return value;
         }
@@ -45,13 +45,13 @@ public static partial class PayslipTextParser
         var wageTax = Pick("Lohnsteuer", WageTaxLabels);
         var soli = Pick("Solidaritätszuschlag", SoliLabels);
         var church = Pick("Kirchensteuer", ChurchLabels);
-        var pension = Pick("Rentenversicherung", PensionLabels);
-        var unemployment = Pick("Arbeitslosenversicherung", UnemploymentLabels);
-        var health = Pick("Krankenversicherung", HealthLabels);
-        var care = Pick("Pflegeversicherung", CareLabels);
+        var pension = Pick("Rentenversicherung", PensionLabels, wordStart: true);
+        var unemployment = Pick("Arbeitslosenversicherung", UnemploymentLabels, wordStart: true);
+        var health = Pick("Krankenversicherung", HealthLabels, wordStart: true);
+        var care = Pick("Pflegeversicherung", CareLabels, wordStart: true);
         var car = Pick("Firmenwagen", CompanyCarLabels);
         var bavEmployer = Pick("bAV Arbeitgeber", BavEmployerLabels);
-        var bav = Pick("bAV Arbeitnehmer", BavLabels);
+        var bav = Pick("bAV Arbeitnehmer", BavLabels, BavEmployerLabels);
         var bonus = Pick("Bonus", BonusLabels);
 
         decimal score = 0m;
@@ -91,13 +91,15 @@ public static partial class PayslipTextParser
     /// vier oder mehr Betraegen ist die Tabelle der Beitragsgrundlagen unter der Abrechnung (Grundlage Monat und
     /// Jahr, Beitrag Monat und Jahr), in der die erste Zahl die Grundlage ist und nicht der Beitrag.
     /// </summary>
-    private static decimal? FindAmount(IEnumerable<string> lines, IEnumerable<string> labels)
+    private static decimal? FindAmount(IEnumerable<string> lines, IEnumerable<string> labels, string[]? excluding = null, bool wordStart = false)
     {
         foreach (var label in labels)
         {
             foreach (var line in lines)
             {
-                if (!line.Contains(label, StringComparison.OrdinalIgnoreCase) || line.Contains("pauschal", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!HasLabel(line, label, wordStart) || line.Contains("pauschal", StringComparison.OrdinalIgnoreCase)) continue;
+                // A line of another field that holds this label as a part ("AG-Zuschuss bAV" for the employee's bAV) is not this field's line.
+                if (excluding is not null && excluding.Any(other => line.Contains(other, StringComparison.OrdinalIgnoreCase))) continue;
                 var matches = MoneyRegex().Matches(line);
                 // No amount on the line ("Brutto/Netto-Abrechnung", "Lohnsteuerklasse 1"): nothing to read, not an error.
                 if (matches.Count is 0 or >= 4) continue;
@@ -108,6 +110,14 @@ public static partial class PayslipTextParser
             }
         }
         return null;
+    }
+
+    // With wordStart no letter may stand right before the label: "av-beitrag" is not the end of "bav-beitrag" (review finding 5).
+    private static bool HasLabel(string line, string label, bool wordStart)
+    {
+        for (var at = line.IndexOf(label, StringComparison.OrdinalIgnoreCase); at >= 0; at = line.IndexOf(label, at + 1, StringComparison.OrdinalIgnoreCase))
+            if (!wordStart || at == 0 || !char.IsLetter(line[at - 1])) return true;
+        return false;
     }
 
     private static DateOnly? FindPeriod(string text)
