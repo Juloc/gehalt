@@ -6,6 +6,7 @@ Short hand-over page. History goes to `docs/history/`.
 
 ## Done
 - Scope, inventory, architecture, decisions; slice 1a (engine) on `dev`.
+- Slice 3b step 1 (pension projection and compare, pure engine, tests) on `m3b-projection`; step 2 (services) waits for 3a.
 - Plans: [plans/M1.md](plans/M1.md), [plans/M2.md](plans/M2.md), [plans/M3.md](plans/M3.md).
 
 ## On branches, not merged

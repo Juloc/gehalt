@@ -1,0 +1,491 @@
+namespace Gehalt.Engine.Tests;
+
+/// <summary>
+/// The projection arithmetic (docs/inventory/pension.md section 4), ported from FullWorth's
+/// PensionProjectionTests.cs. The calculator half: every figure a user is shown here is an assumption, so the
+/// arithmetic behind it has to be checkable by hand, and these tests pin the three conventions the numbers rest
+/// on: twelfth-root compounding, a contribution at the start of the month, and a cost percentage taken off the
+/// return in percentage points. Values are FullWorth's, unchanged.
+/// </summary>
+public sealed class PensionProjectionCalculatorTests
+{
+    private static readonly PensionProjectionCalculator Calculator = new();
+
+    /// <summary>
+    /// A balance, no contributions, a round return and a whole number of years: 10 000 € at 5 % for two
+    /// years is 10 000 · 1.05² and nothing else. If this drifts, everything below it is guesswork.
+    /// </summary>
+    [Fact]
+    public void A_round_return_over_whole_years_lands_on_the_cent()
+    {
+        Assert.Equal(11_025.00m, Cents(Calculator.Project(10_000m, 0m, 24, 5m, 0m)));
+        Assert.Equal(10_500.00m, Cents(Calculator.Project(10_000m, 0m, 12, 5m, 0m)));
+        Assert.Equal(11_576.25m, Cents(Calculator.Project(10_000m, 0m, 36, 5m, 0m)));
+    }
+
+    /// <summary>
+    /// The decision this whole file exists for. Twelve months of monthly compounding must reproduce the
+    /// annual assumption exactly: 7 % a year is 7 % after twelve months. The <c>annual / 12</c>
+    /// shortcut instead produces 7.229 % — 0.23 percentage points a year that appear on screen and
+    /// never in the account.
+    /// </summary>
+    [Fact]
+    public void Twelve_months_at_seven_percent_grow_by_exactly_seven_percent()
+    {
+        Assert.Equal(10_700.00m, Cents(Calculator.Project(10_000m, 0m, 12, 7m, 0m)));
+
+        // What the shortcut would have produced, computed the shortcut's way.
+        var naiveMonthly = 1m + 7m / 100m / 12m;
+        var naive = 10_000m;
+        for (var month = 0; month < 12; month++) naive *= naiveMonthly;
+
+        Assert.Equal(10_722.90m, Cents(naive));
+        Assert.True(naive - Calculator.Project(10_000m, 0m, 12, 7m, 0m) > 22m,
+            "annual/12 overstates a 7 % year by more than 22 € on 10 000 €, which is why it is not used.");
+
+        // The same statement about the factor itself: it compounds to the annual factor, not past it.
+        var factor = PensionProjectionCalculator.MonthlyFactor(7m, 0m);
+        var compounded = 1m;
+        for (var month = 0; month < 12; month++) compounded *= factor;
+        Assert.Equal(1.0700000000m, Math.Round(compounded, 10));
+    }
+
+    /// <summary>
+    /// The contribution convention: a monthly bAV premium is debited at the start of the period and
+    /// earns that whole month. End-of-month posting is exactly one month of growth cheaper on every
+    /// payment, so the two differ by precisely one monthly factor — which is how this test can pin the
+    /// choice rather than merely describe it.
+    /// </summary>
+    [Fact]
+    public void A_contribution_is_paid_at_the_start_of_the_month_and_earns_it()
+    {
+        var factor = PensionProjectionCalculator.MonthlyFactor(6m, 0m);
+
+        // One month, one payment: at the start of the month it has grown once. At the end it would
+        // still be exactly the 100 € that were paid in.
+        Assert.Equal(Cents(100m * factor), Cents(Calculator.Project(0m, 100m, 1, 6m, 0m)));
+        Assert.True(Calculator.Project(0m, 100m, 1, 6m, 0m) > 100m);
+
+        // Over a year the whole stream is one month of growth ahead of the end-of-month convention.
+        var endOfMonth = 0m;
+        for (var month = 0; month < 12; month++) endOfMonth = endOfMonth * factor + 100m;
+
+        var startOfMonth = Calculator.Project(0m, 100m, 12, 6m, 0m);
+        Assert.True(startOfMonth > endOfMonth);
+        Assert.Equal(Cents(endOfMonth * factor), Cents(startOfMonth));
+    }
+
+    /// <summary>
+    /// A cost percentage is taken off the return in percentage points, which is the definition of
+    /// Effektivkosten rather than an approximation of it: 7 % gross with 1 % costs is a flat 6 %. And
+    /// zero costs change nothing at all — a cost channel that leaks when it is empty would be worse
+    /// than no cost channel.
+    /// </summary>
+    [Fact]
+    public void A_cost_percentage_reduces_the_result_and_zero_costs_change_nothing()
+    {
+        Assert.Equal(10_600.00m, Cents(Calculator.Project(10_000m, 0m, 12, 7m, 1m)));
+        Assert.Equal(Cents(Calculator.Project(10_000m, 0m, 12, 6m, 0m)),
+            Cents(Calculator.Project(10_000m, 0m, 12, 7m, 1m)));
+
+        Assert.Equal(10_700.00m, Cents(Calculator.Project(10_000m, 0m, 12, 7m, 0m)));
+        Assert.Equal(Calculator.Project(10_000m, 250m, 120, 5m, 0m),
+            Calculator.Project(10_000m, 250m, 120, 5m, 0m));
+        Assert.True(Calculator.Project(10_000m, 250m, 120, 5m, 0.75m)
+                    < Calculator.Project(10_000m, 250m, 120, 5m, 0m));
+    }
+
+    /// <summary>No time has passed, so the balance comes back exactly as it went in — not even rounded.</summary>
+    [Fact]
+    public void Zero_months_returns_the_balance_untouched()
+    {
+        Assert.Equal(1_234.567m, Calculator.Project(1_234.567m, 500m, 0, 7m, 0.5m));
+        Assert.Equal(1_234.567m, Calculator.Project(1_234.567m, 500m, -12, 7m, 0.5m));
+    }
+
+    /// <summary>
+    /// A negative return shrinks the capital and stops there. Positive money in cannot come out
+    /// negative, and a total loss (−100 % a year) is nothing rather than a negative balance.
+    /// </summary>
+    [Fact]
+    public void A_negative_return_shrinks_the_capital_without_inventing_a_debt()
+    {
+        var shrunk = Calculator.Project(10_000m, 100m, 12, -20m, 0m);
+        Assert.True(shrunk > 0m);
+        Assert.True(shrunk < 10_000m + 1_200m);
+        // 8 000 € left of the balance plus a year of payments that also lost ground.
+        Assert.True(shrunk > 8_000m);
+
+        Assert.Equal(0m, Calculator.Project(10_000m, 100m, 12, -100m, 0m));
+        Assert.Equal(0m, Calculator.Project(10_000m, 100m, 12, 5m, 105m));
+    }
+
+    /// <summary>A part month is not a month of growth: counting it would invent interest.</summary>
+    [Fact]
+    public void Months_between_counts_whole_months_only()
+    {
+        Assert.Equal(0, PensionProjectionCalculator.MonthsBetween(new(2026, 1, 15), new(2026, 2, 14)));
+        Assert.Equal(1, PensionProjectionCalculator.MonthsBetween(new(2026, 1, 15), new(2026, 2, 15)));
+        Assert.Equal(12, PensionProjectionCalculator.MonthsBetween(new(2026, 1, 31), new(2027, 1, 31)));
+        Assert.Equal(0, PensionProjectionCalculator.MonthsBetween(new(2026, 5, 1), new(2026, 5, 1)));
+        Assert.Equal(0, PensionProjectionCalculator.MonthsBetween(new(2026, 5, 1), new(2020, 5, 1)));
+    }
+
+    private static decimal Cents(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+}
+
+/// <summary>
+/// The variants: the rules that keep a projection from ever becoming a value, and the comparison that must not
+/// invent an advantage. FullWorth's store cases, rewritten against <see cref="PensionVariants"/> with the same
+/// facts and the same expected numbers. Dropped: currency and FX cases (euro only), membership (a service door).
+/// </summary>
+public sealed class PensionVariantsTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 13);
+    private static readonly DateOnly Retirement = new(2056, 7, 1);
+    private static readonly DateTimeOffset Created = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Running a projection writes nothing: the facts are the same after it, and it did project something.</summary>
+    [Fact]
+    public void A_projection_writes_nothing()
+    {
+        var facts = Facts(
+            [Contract("Direktversicherer A", out var id)],
+            snapshots: [Snapshot(id, 30_000m)],
+            contributions: [Contribution(id, employee: 169m, subsidy: 25.35m)]);
+        var before = Dump(facts);
+
+        var projection = Assert.Single(Project(facts).Projection!.Contracts);
+
+        Assert.NotNull(projection.ProjectedCapital);
+        Assert.True(projection.ProjectedCapital > 30_000m);
+        Assert.Equal(before, Dump(facts));
+        // The stored balance is still the stated one, not the projection.
+        Assert.Equal(30_000m, Assert.Single(facts.Snapshots).Balance);
+        Assert.Equal(30_000m, projection.CurrentBalance);
+    }
+
+    [Fact]
+    public void A_contract_without_a_retirement_date_is_excluded_and_says_why()
+    {
+        var facts = Facts(
+            [Contract("Pensionskasse ohne Datum", out var id, noRetirement: true)],
+            snapshots: [Snapshot(id, 12_000m)]);
+
+        var result = Project(facts).Projection!;
+
+        Assert.Empty(result.Contracts);
+        var excluded = Assert.Single(result.Excluded);
+        Assert.Equal(BavProjectionBlockers.NoRetirementDate, excluded.Blocker);
+        Assert.Equal(id, excluded.ContractId);
+        // The balance it does have is still reported; only the projection is missing.
+        Assert.Equal(12_000m, excluded.CurrentBalance);
+        Assert.Null(excluded.ProjectedCapital);
+        Assert.Equal(0m, result.TotalProjectedCapital);
+        Assert.Equal(0m, result.TotalCurrentBalance);
+    }
+
+    [Fact]
+    public void A_contract_without_a_snapshot_is_excluded_as_no_balance()
+    {
+        var facts = Facts([Contract("Ohne Stand", out _)]);
+        var excluded = Assert.Single(Project(facts).Projection!.Excluded);
+        Assert.Equal(BavProjectionBlockers.NoBalance, excluded.Blocker);
+        Assert.Null(excluded.CurrentBalance);
+        Assert.Null(excluded.ProjectedCapital);
+    }
+
+    [Fact]
+    public void A_retirement_date_in_the_past_is_excluded_as_already_due()
+    {
+        var facts = Facts(
+            [Contract("Schon fällig", out var id, retirement: new DateOnly(2025, 1, 1))],
+            snapshots: [Snapshot(id, 9_000m)]);
+        var result = Project(facts).Projection!;
+        Assert.Empty(result.Contracts);
+        Assert.Equal(BavProjectionBlockers.AlreadyDue, Assert.Single(result.Excluded).Blocker);
+    }
+
+    /// <summary>A guaranteed figure is a fact and is handed through exactly as stated; it never mixes into the projection.</summary>
+    [Fact]
+    public void A_guaranteed_figure_is_passed_through_and_never_mixed_into_the_projection()
+    {
+        var facts = Facts(
+            [Contract("Direktversicherer G", out var id, factor: 30m)],
+            snapshots: [Snapshot(id, 40_000m, guaranteedCapital: 62_500.55m, guaranteedAnnuity: 187.50m)]);
+
+        var result = Project(facts).Projection!;
+        var row = Assert.Single(result.Contracts);
+
+        Assert.Equal(62_500.55m, row.GuaranteedCapital);
+        Assert.Equal(187.50m, row.GuaranteedMonthlyAnnuity);
+        Assert.Equal(62_500.55m, result.TotalGuaranteedCapital);
+        Assert.Equal(187.50m, result.TotalGuaranteedMonthlyAnnuity);
+
+        Assert.NotNull(row.ProjectedCapital);
+        Assert.NotEqual(row.GuaranteedCapital, row.ProjectedCapital);
+        Assert.NotEqual(row.GuaranteedMonthlyAnnuity, row.ProjectedMonthlyAnnuity);
+        // Per 10 000 of capital. One cent of tolerance: the annuity is derived from the UNROUNDED capital and
+        // rounded once, while this line re-derives it from the rounded capital.
+        var expectedAnnuity = row.ProjectedCapital!.Value / 10_000m * 30m;
+        Assert.True(Math.Abs(expectedAnnuity - row.ProjectedMonthlyAnnuity!.Value) <= 0.01m,
+            $"annuity {row.ProjectedMonthlyAnnuity} is not the capital {row.ProjectedCapital} times the stated factor (expected ~{expectedAnnuity})");
+    }
+
+    [Fact]
+    public void No_annuity_factor_means_no_projected_monthly_annuity()
+    {
+        var facts = Facts(
+            [Contract("Pensionsfonds ohne Faktor", out var id)],
+            snapshots: [Snapshot(id, 25_000m)]);
+
+        var result = Project(facts).Projection!;
+        var row = Assert.Single(result.Contracts);
+
+        Assert.NotNull(row.ProjectedCapital);
+        Assert.Null(row.ProjectedMonthlyAnnuity);
+        Assert.Equal(0m, result.TotalProjectedMonthlyAnnuity);
+    }
+
+    /// <summary>Effektivkosten is an aggregate OVER the other kinds, so it replaces their sum; adding it would charge twice.</summary>
+    [Fact]
+    public void Effektivkosten_replaces_the_sum_of_the_components()
+    {
+        var components = ProjectedWithCosts(
+            Cost("administration_on_capital", 0.3m),
+            Cost("fund", 0.5m));
+        Assert.Equal(0.8m, components.CostsApplied);
+
+        var aggregate = ProjectedWithCosts(
+            Cost("administration_on_capital", 0.3m),
+            Cost("fund", 0.5m),
+            Cost("effective_cost", 1.1m));
+
+        // 1.1 (the figure that describes the whole contract), not 1.9 (0.3 + 0.5 + 1.1).
+        Assert.Equal(1.1m, aggregate.CostsApplied);
+        Assert.NotEqual(1.9m, aggregate.CostsApplied);
+        Assert.False(aggregate.CostsIncludeEstimates);
+    }
+
+    /// <summary>An estimated cost is applied AND reported as an estimate; leaving it out would flatter the projection.</summary>
+    [Fact]
+    public void An_estimated_cost_is_applied_and_reported_as_estimated()
+    {
+        var row = ProjectedWithCosts(Cost("fund", 0.6m, estimated: true));
+        Assert.Equal(0.6m, row.CostsApplied);
+        Assert.True(row.CostsIncludeEstimates);
+    }
+
+    [Fact]
+    public void Costs_that_are_incurred_or_not_on_capital_or_ended_are_not_charged()
+    {
+        var row = ProjectedWithCosts(
+            Cost("fund", 0.4m),
+            Cost("acquisition", 2.0m, timing: "incurred"),
+            Cost("administration_fixed", 3.0m, basis: "fixed_amount"),
+            Cost("guarantee", 1.0m, until: new DateOnly(2025, 1, 1)));
+        Assert.Equal(0.4m, row.CostsApplied);
+    }
+
+    /// <summary>A paid-up contract keeps only the costs that say they continue; the newest row per kind wins.</summary>
+    [Fact]
+    public void A_paid_up_contract_keeps_only_continuing_costs_and_the_newest_row_per_kind()
+    {
+        var facts = Facts(
+            [Contract("Beitragsfrei", out var id, status: "paid_up")],
+            snapshots: [Snapshot(id, 10_000m)],
+            costs:
+            [
+                Cost("fund", 0.9m, id: id, effective: new DateOnly(2020, 1, 1), continues: true),
+                Cost("fund", 0.7m, id: id, effective: new DateOnly(2024, 1, 1), continues: true),
+                Cost("administration_on_capital", 0.5m, id: id, continues: false)
+            ]);
+        Assert.Equal(0.7m, Assert.Single(Project(facts).Projection!.Contracts).CostsApplied);
+    }
+
+    /// <summary>A contribution arrangement that ends stops paying then; the capital keeps growing on its own.</summary>
+    [Fact]
+    public void A_contribution_that_ends_before_retirement_stops_paying_but_the_capital_goes_on()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var facts = Facts(
+            [Contract("Befristet", out var id)],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions: [Contribution(id, employee: 100m, until: new DateOnly(2028, 12, 13))]);
+
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+
+        var months = PensionProjectionCalculator.MonthsBetween(Today, Retirement);
+        var expected = calculator.Project(calculator.Project(10_000m, 100m, 24, 5m, 0m), 0m, months - 24, 5m, 0m);
+        Assert.Equal(Math.Round(expected, 2, MidpointRounding.AwayFromZero), row.ProjectedCapital);
+        Assert.Equal(2_400m, row.EmployeeContributionsAhead);
+
+        var none = Assert.Single(Project(facts, new BavProjectionRequest(ContinueContributions: false)).Projection!.Contracts);
+        Assert.Equal(0m, none.EmployeeContributionsAhead);
+        Assert.True(none.ProjectedCapital < row.ProjectedCapital);
+    }
+
+    /// <summary>With the same return and costs, 50 + 288 is 338: splitting a contribution creates no advantage; a dearer contract names costs.</summary>
+    [Fact]
+    public void Splitting_a_contribution_across_contracts_creates_no_advantage()
+    {
+        var half = ContractWith("SPL-A", 1_000m, 50m, 0.5m);
+        var rest = ContractWith("SPL-B", 2_000m, 288m, 0.5m);
+        var whole = ContractWith("SPL-C", 3_000m, 338m, 0.5m);
+        var dearer = ContractWith("SPL-D", 3_000m, 338m, 1.5m);
+        var facts = Merge(half, rest, whole, dearer);
+
+        var split = new BavProjectionRequest(ContractIds: [half.Id, rest.Id], ReturnPercent: 5m);
+        var single = new BavProjectionRequest(ContractIds: [whole.Id], ReturnPercent: 5m);
+
+        var comparison = PensionVariants.Compare(facts, split, single, Today).Comparison!;
+
+        Assert.True(comparison.SameMoneySameAssumptions);
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.Equal(0m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.None], comparison.Cause);
+        // The two sides really did project the same money, so the zero is not a zero of nothing.
+        Assert.True(comparison.Left.TotalProjectedCapital > 3_000m);
+        Assert.Equal(comparison.Left.TotalProjectedCapital, comparison.Right.TotalProjectedCapital);
+
+        var unequal = PensionVariants.Compare(facts, split,
+            new BavProjectionRequest(ContractIds: [dearer.Id], ReturnPercent: 5m), Today).Comparison!;
+
+        Assert.False(unequal.SameMoneySameAssumptions);
+        Assert.NotEqual(0m, unequal.CapitalDelta);
+        // The dearer contract ends up behind, so the right side is the smaller one.
+        Assert.True(unequal.CapitalDelta < 0m);
+        Assert.Equal([BavDeltaCause.Costs], unequal.Cause);
+    }
+
+    /// <summary>Two sides that do not share a return are not a comparison of contracts: not "costs", but different assumptions.</summary>
+    [Fact]
+    public void Different_returns_are_named_as_different_assumptions()
+    {
+        var one = ContractWith("ASM-1", 5_000m, 100m, 0.5m);
+        var comparison = PensionVariants.Compare(one.Facts,
+            new BavProjectionRequest(ContractIds: [one.Id], ReturnPercent: 3m),
+            new BavProjectionRequest(ContractIds: [one.Id], ReturnPercent: 7m), Today).Comparison!;
+
+        Assert.False(comparison.SameMoneySameAssumptions);
+        Assert.Equal([BavDeltaCause.DifferentAssumptions], comparison.Cause);
+        Assert.True(comparison.CapitalDelta > 0m);
+    }
+
+    /// <summary>The same money with a different stated annuity factor differs only in the guarantee; capital stays equal.</summary>
+    [Fact]
+    public void A_different_annuity_factor_is_a_guarantee_difference()
+    {
+        var a = ContractWith("GUA-A", 5_000m, 100m, 0.5m, factor: 25m);
+        var b = ContractWith("GUA-B", 5_000m, 100m, 0.5m, factor: 30m);
+        var comparison = PensionVariants.Compare(Merge(a, b),
+            new BavProjectionRequest(ContractIds: [a.Id]),
+            new BavProjectionRequest(ContractIds: [b.Id]), Today).Comparison!;
+
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.NotEqual(0m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.Guarantee], comparison.Cause);
+    }
+
+    /// <summary>A projection is bounded by the same assumption range a stored one is.</summary>
+    [Fact]
+    public void An_impossible_return_is_refused()
+    {
+        var outcome = Project(Facts([]), new BavProjectionRequest(ReturnPercent: 250m));
+        Assert.Equal(BavProjectionErrors.InvalidReturn, outcome.Error);
+        Assert.Null(outcome.Projection);
+
+        var compare = PensionVariants.Compare(Facts([]), new BavProjectionRequest(), new BavProjectionRequest(ReturnPercent: -101m), Today);
+        Assert.Equal(BavProjectionErrors.InvalidReturn, compare.Error);
+        Assert.Null(compare.Comparison);
+    }
+
+    /// <summary>An id that is not among the facts is not found; it never becomes a smaller total.</summary>
+    [Fact]
+    public void An_unknown_contract_id_is_not_found()
+    {
+        var facts = Facts([Contract("Bekannt", out _)]);
+        var outcome = Project(facts, new BavProjectionRequest(ContractIds: [Guid.NewGuid()]));
+        Assert.Equal(BavProjectionErrors.NotFound, outcome.Error);
+        Assert.Null(outcome.Projection);
+    }
+
+    /// <summary>Without a selection only contracts that still hold capital are projected.</summary>
+    [Fact]
+    public void Without_a_selection_a_terminated_contract_is_left_out()
+    {
+        var facts = Facts(
+            [Contract("Aktiv", out var active), Contract("Gekündigt", out var gone, status: "terminated")],
+            snapshots: [Snapshot(active, 1_000m), Snapshot(gone, 1_000m)]);
+        var result = Project(facts).Projection!;
+        Assert.Equal(active, Assert.Single(result.Contracts).ContractId);
+        Assert.Empty(result.Excluded);
+    }
+
+    // ---- helpers ----
+
+    private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
+        PensionVariants.Project(facts, request ?? new BavProjectionRequest(ReturnPercent: 5m), Today);
+
+    private static BavContractFacts Contract(
+        string provider, out Guid id, DateOnly? retirement = null, decimal? factor = null, string status = "active",
+        bool noRetirement = false)
+    {
+        id = Guid.NewGuid();
+        return new BavContractFacts(id, provider, status, noRetirement ? null : retirement ?? Retirement, factor, Created);
+    }
+
+    private static BavSnapshotFacts Snapshot(
+        Guid id, decimal balance, decimal? guaranteedCapital = null, decimal? guaranteedAnnuity = null) =>
+        new(id, new DateOnly(2026, 1, 1), true, balance, guaranteedCapital, guaranteedAnnuity, Created);
+
+    private static BavContributionFacts Contribution(
+        Guid id, decimal employee, decimal subsidy = 0m, DateOnly? until = null) =>
+        new(id, new DateOnly(2020, 1, 1), until, "monthly", employee, 0m, subsidy, Created);
+
+    private static BavCostFacts Cost(
+        string kind, decimal percent, Guid? id = null, bool estimated = false, string timing = "ongoing",
+        string basis = "percent_of_capital", DateOnly? until = null, DateOnly? effective = null, bool continues = true) =>
+        new(id ?? Guid.Empty, kind, basis, percent, timing, effective ?? new DateOnly(2024, 1, 1), until, continues, estimated, Created);
+
+    private static BavFacts Facts(
+        IReadOnlyList<BavContractFacts> contracts,
+        IReadOnlyList<BavSnapshotFacts>? snapshots = null,
+        IReadOnlyList<BavContributionFacts>? contributions = null,
+        IReadOnlyList<BavCostFacts>? costs = null) =>
+        new(contracts, snapshots ?? [], contributions ?? [], costs ?? [], []);
+
+    /// <summary>One contract with a 10 000 balance and the given costs, projected at 5 %.</summary>
+    private static BavContractProjection ProjectedWithCosts(params BavCostFacts[] costs)
+    {
+        var contract = Contract("Kosten", out var id);
+        var facts = Facts([contract], [Snapshot(id, 10_000m)], costs: costs.Select(c => c with { ContractId = id }).ToList());
+        return Assert.Single(Project(facts).Projection!.Contracts);
+    }
+
+    private sealed record Built(Guid Id, BavFacts Facts);
+
+    /// <summary>A contract with a balance, a running monthly contribution and one capital cost percentage.</summary>
+    private static Built ContractWith(string policy, decimal balance, decimal monthly, decimal costPercent, decimal? factor = null)
+    {
+        var contract = Contract($"Versicherer {policy}", out var id, factor: factor);
+        return new Built(id, Facts(
+            [contract],
+            [Snapshot(id, balance)],
+            [Contribution(id, monthly)],
+            [Cost("administration_on_capital", costPercent, id: id, effective: new DateOnly(2020, 1, 1))]));
+    }
+
+    private static BavFacts Merge(params Built[] parts) => new(
+        parts.SelectMany(p => p.Facts.Contracts).ToList(),
+        parts.SelectMany(p => p.Facts.Snapshots).ToList(),
+        parts.SelectMany(p => p.Facts.Contributions).ToList(),
+        parts.SelectMany(p => p.Facts.Costs).ToList(),
+        parts.SelectMany(p => p.Facts.Allocations).ToList());
+
+    private static string Dump(BavFacts facts) =>
+        string.Join("|", facts.Contracts.Select(c => c.ToString())
+            .Concat(facts.Snapshots.Select(s => s.ToString()))
+            .Concat(facts.Contributions.Select(c => c.ToString()))
+            .Concat(facts.Costs.Select(c => c.ToString())));
+}

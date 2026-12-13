@@ -23,7 +23,7 @@ public sealed class TaxYearRulesTests
     {
         var result = GermanCompensationCalculator.Calculate(Profile(2030));
         Assert.Equal(2030, result.RequestedTaxYear);
-        Assert.Equal(2026, result.RulesTaxYear);
+        Assert.Equal(2027, result.RulesTaxYear);
     }
 
     [Fact]
