@@ -636,11 +636,13 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void BavLimits_FollowThePensionCeilingOfTheYear()
     {
-        // §3 Nr. 63 EStG (8 %) and §1 SvEV (4 %) of the west pension ceiling: 80.400 € in 2019, 101.400 € in 2026.
+        // §3 Nr. 63 EStG (8 %) and §1 SvEV (4 %) of the west pension ceiling: 80.400 € in 2019, 101.400 € in 2026, 106.200 € in 2027.
         Assert.Equal(6_432m, TaxYearTable.Get(2019).BavTaxFreeLimit);
         Assert.Equal(3_216m, TaxYearTable.Get(2019).BavSocialFreeLimit);
-        Assert.Equal(8_496m, TaxYearTable.Get(2026).BavTaxFreeLimit);
-        Assert.Equal(4_248m, TaxYearTable.Get(2026).BavSocialFreeLimit);
+        Assert.Equal(8_112m, TaxYearTable.Get(2026).BavTaxFreeLimit);
+        Assert.Equal(4_056m, TaxYearTable.Get(2026).BavSocialFreeLimit);
+        Assert.Equal(8_496m, TaxYearTable.Get(2027).BavTaxFreeLimit);
+        Assert.Equal(4_248m, TaxYearTable.Get(2027).BavSocialFreeLimit);
 
         var bav = new OccupationalPensionInput(EmployeeContributionMonthly: 700m);
         var in2019 = GermanCompensationCalculator.Calculate(
@@ -649,7 +651,7 @@ public sealed class CompensationCalculatorTests
             BasicProfile(80_000m) with { TaxYear = 2026, OccupationalPension = bav });
 
         Assert.Equal(6_432m, in2019.OccupationalPension.TaxExemptEmployeeContributionAnnual);
-        Assert.Equal(8_496m, in2026.OccupationalPension.TaxExemptEmployeeContributionAnnual);
+        Assert.Equal(8_112m, in2026.OccupationalPension.TaxExemptEmployeeContributionAnnual);
     }
 
     [Fact]
