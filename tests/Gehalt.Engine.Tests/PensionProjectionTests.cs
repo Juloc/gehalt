@@ -597,6 +597,74 @@ public sealed class PensionVariantsTests
         Assert.Null(compare.Comparison);
     }
 
+    /// <summary>
+    /// Finding 12. The current snapshot (IsCurrent) has no balance, an older one has 1 000: the contract is
+    /// excluded as no_balance, because "current" decides and an old figure is never borrowed (pins the choice).
+    /// </summary>
+    [Fact]
+    public void A_current_snapshot_without_a_balance_is_no_balance_although_an_older_one_has_one()
+    {
+        var facts = Facts(
+            [Contract("Ohne aktuellen Stand", out var id)],
+            snapshots:
+            [
+                new BavSnapshotFacts(id, new DateOnly(2025, 1, 1), false, 1_000m, null, null, Created),
+                new BavSnapshotFacts(id, new DateOnly(2026, 1, 1), true, null, null, null, Created)
+            ]);
+        var excluded = Assert.Single(Project(facts).Projection!.Excluded);
+        Assert.Equal(BavProjectionBlockers.NoBalance, excluded.Blocker);
+        Assert.Null(excluded.CurrentBalance);
+    }
+
+    /// <summary>
+    /// Finding 12. A terminated contract named by id is projected: only the default selection leaves it out
+    /// (pins the choice). 1 000 at 5 % for 354 months = Project(1 000, 0, 354, 5, 0).
+    /// </summary>
+    [Fact]
+    public void An_explicitly_selected_terminated_contract_is_projected()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var facts = Facts(
+            [Contract("Gekündigt gewählt", out var id, status: "terminated")],
+            snapshots: [Snapshot(id, 1_000m)]);
+
+        var row = Assert.Single(Project(facts, new BavProjectionRequest(ContractIds: [id])).Projection!.Contracts);
+
+        Assert.Equal(Cents(calculator.Project(1_000m, 0m, 354, 5m, 0m)), row.ProjectedCapital);
+    }
+
+    /// <summary>
+    /// Finding 12. The cause investment_concept. Left: A (0.30, factor 30) + B (0.50, no factor); right: C
+    /// (0.80, factor 30); no costs, no contributions, 354 months at 5 %, growth 1.05^29.5 = about 4.2175.
+    /// Same money and costs, capital delta 0. Annuity: left A only, 0.30 x 4.2175 / 10 000 x 30 = 0.0038 (0.00);
+    /// right 0.80 x 4.2175 / 10 000 x 30 = 0.0101 (0.01); delta 0.01, inside the rounding tolerance, so no
+    /// guarantee cause. The funds differ (A and C hold different ISINs), so the last resort names the concept.
+    /// </summary>
+    [Fact]
+    public void A_cent_of_annuity_difference_with_different_funds_is_named_investment_concept()
+    {
+        var a = Contract("FON-A", out var aId, factor: 30m);
+        var b = Contract("FON-B", out var bId);
+        var c = Contract("FON-C", out var cId, factor: 30m);
+        var facts = new BavFacts(
+            [a, b, c],
+            [Snapshot(aId, 0.30m), Snapshot(bId, 0.50m), Snapshot(cId, 0.80m)],
+            [],
+            [],
+            [
+                new BavAllocationFacts(aId, new DateOnly(2026, 1, 1), "EXAMPLE0001", null, 100m, 0.2m),
+                new BavAllocationFacts(cId, new DateOnly(2026, 1, 1), "EXAMPLE0002", null, 100m, 0.2m)
+            ]);
+
+        var comparison = PensionVariants.Compare(facts,
+            new BavProjectionRequest(ContractIds: [aId, bId]),
+            new BavProjectionRequest(ContractIds: [cId]), Today).Comparison!;
+
+        Assert.Equal(0m, comparison.CapitalDelta);
+        Assert.Equal(0.01m, comparison.AnnuityDelta);
+        Assert.Equal([BavDeltaCause.InvestmentConcept], comparison.Cause);
+    }
+
     // ---- helpers ----
 
     private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
