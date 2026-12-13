@@ -23,11 +23,18 @@ public sealed record MonthFigure(int Month, decimal Gross, decimal Net);
 /// </summary>
 public static class MonthFigures
 {
+    /// <summary>
+    /// The year whose rules <see cref="For"/> really applies for <paramref name="year"/>: the same as the year for a
+    /// year with rules of its own, the newest (or the first) seeded year otherwise (DECISIONS 4). A caller that wants
+    /// to tell the person that 2030 ran on 2027 rules asks here.
+    /// </summary>
+    public static int RulesYear(int year) => TaxYearTable.Get(year).Year;
+
     public static IReadOnlyList<MonthFigure> For(CompensationProfileInput profile, int year)
     {
         var input = profile with { TaxYear = year };
         var result = GermanCompensationCalculator.Calculate(input);
-        var fractions = MonthFractions(input, year);
+        var fractions = GermanCompensationCalculator.MonthFractions(input, year);
 
         var payments = input.SalaryPaymentsPerYear is >= 12 and <= 14 ? input.SalaryPaymentsPerYear : 12;
         var monthlyGross = input.AnnualGross / payments;
@@ -58,7 +65,7 @@ public static class MonthFigures
         var grossRest = targetGross - regularGross.Sum() - special.Sum();
         var lastSpecial = Array.FindLastIndex(special, x => x != 0m);
         var lastPaid = Array.FindLastIndex(fractions, x => x > 0m);
-        (lastSpecial >= 0 ? special : regularGross)[lastSpecial >= 0 ? lastSpecial : Math.Max(lastPaid, 11)] += grossRest;
+        (lastSpecial >= 0 ? special : regularGross)[lastSpecial >= 0 ? lastSpecial : (lastPaid >= 0 ? lastPaid : 11)] += grossRest;
 
         // net: the special months share what the regular months did not take
         var specialNet = new decimal[12];
@@ -71,7 +78,7 @@ public static class MonthFigures
         }
         else
         {
-            regularNet[Math.Max(lastPaid, 11)] += netRest;
+            regularNet[(lastPaid >= 0 ? lastPaid : 11)] += netRest;
         }
 
         return Enumerable.Range(0, 12)
@@ -82,35 +89,4 @@ public static class MonthFigures
     private static int MonthIndex(int? month, int fallback) => Math.Clamp(month ?? fallback, 1, 12) - 1;
 
     private static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
-
-    /// <summary>How much of each month the employment covers: 1 for a whole month, a fraction of 30 days for a part (same count as the calculator).</summary>
-    private static decimal[] MonthFractions(CompensationProfileInput input, int year)
-    {
-        var fractions = new decimal[12];
-        if (input.EmploymentStart is null && input.EmploymentEnd is null)
-        {
-            Array.Fill(fractions, 1m);
-            return fractions;
-        }
-
-        var yearStart = new DateOnly(year, 1, 1);
-        var yearEnd = new DateOnly(year, 12, 31);
-        var from = input.EmploymentStart is { } start && start > yearStart ? start : yearStart;
-        var to = input.EmploymentEnd is { } end && end < yearEnd ? end : yearEnd;
-        if (to < from) return fractions;
-
-        for (var month = 1; month <= 12; month++)
-        {
-            var monthStart = new DateOnly(year, month, 1);
-            var monthEnd = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
-            var first = from > monthStart ? from : monthStart;
-            var last = to < monthEnd ? to : monthEnd;
-            if (last < first) continue;
-            var firstDay = Math.Min(first.Day, 30);
-            var lastDay = last == monthEnd ? 30 : Math.Min(last.Day, 30);
-            var days = Math.Clamp(lastDay - firstDay + 1, 0, 30);
-            fractions[month - 1] = days == 30 ? 1m : days / 30m;
-        }
-        return fractions;
-    }
 }

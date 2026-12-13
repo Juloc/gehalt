@@ -417,13 +417,29 @@ public static class GermanCompensationCalculator
         // The profile's own calendar year, not the (clamped) tariff year, so a period is always judged against
         // the year it belongs to.
         var calendarYear = input.TaxYear ?? year.Year;
+        return Math.Clamp(MonthFractions(input, calendarYear).Sum(), 0m, 12m);
+    }
+
+    /// <summary>
+    /// How much of each month of <paramref name="calendarYear"/> the employment covers: 1 for a whole month, a
+    /// fraction of 30 days for a part, 0 outside the period. The one place that counts it: the employed months of
+    /// the calculation are the sum of it and <see cref="MonthFigures"/> spreads the year over it.
+    /// </summary>
+    public static decimal[] MonthFractions(CompensationProfileInput input, int calendarYear)
+    {
+        var fractions = new decimal[12];
+        if (input.EmploymentStart is null && input.EmploymentEnd is null)
+        {
+            Array.Fill(fractions, 1m);
+            return fractions;
+        }
+
         var yearStart = new DateOnly(calendarYear, 1, 1);
         var yearEnd = new DateOnly(calendarYear, 12, 31);
         var from = input.EmploymentStart is { } start && start > yearStart ? start : yearStart;
         var to = input.EmploymentEnd is { } end && end < yearEnd ? end : yearEnd;
-        if (to < from) return 0m;
+        if (to < from) return fractions;
 
-        var total = 0m;
         for (var month = 1; month <= 12; month++)
         {
             var monthStart = new DateOnly(calendarYear, month, 1);
@@ -434,9 +450,9 @@ public static class GermanCompensationCalculator
             var firstDay = Math.Min(first.Day, 30);
             var lastDay = last == monthEnd ? 30 : Math.Min(last.Day, 30);
             var days = Math.Clamp(lastDay - firstDay + 1, 0, 30);
-            total += days == 30 ? 1m : days / 30m;
+            fractions[month - 1] = days == 30 ? 1m : days / 30m;
         }
-        return Math.Clamp(total, 0m, 12m);
+        return fractions;
     }
 
     private static decimal ApplyTaxClass4Factor(decimal tax, CompensationProfileInput input)

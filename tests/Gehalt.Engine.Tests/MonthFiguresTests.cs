@@ -150,4 +150,46 @@ public sealed class MonthFiguresTests
         Assert.True(MonthFigures.For(profile, 2026)[10].Gross > MonthFigures.For(profile, 2026)[9].Gross);
         AssertSums(profile);
     }
+
+    // Finding 9 (b). Employment ends 2026-06-30 with 12 payments: months 7-12 are outside it. The cents the rounding
+    // leaves go to the last PAID month (June), never to December. Gross 60.001 / 12 = 5.000,0833 -> months of 5.000,08,
+    // 6 x = 30.000,48 against the half year's 30.000,50: a rest of 0,02 that used to land in December.
+    // Fails without the fix: Math.Max(lastPaid, 11) was always 11, so December got the rest.
+    [Fact]
+    public void The_rounding_rest_stays_in_the_last_paid_month()
+    {
+        for (var gross = 60_001m; gross <= 60_011m; gross++)
+        {
+            var profile = Profile() with { AnnualGross = gross, EmploymentEnd = new DateOnly(2026, 6, 30) };
+            var months = MonthFigures.For(profile, 2026);
+            var result = GermanCompensationCalculator.Calculate(profile with { TaxYear = 2026 });
+
+            Assert.All(months.Skip(6), m => Assert.Equal(0m, m.Gross));
+            Assert.All(months.Skip(6), m => Assert.Equal(0m, m.Net));
+            Assert.Equal(result.CashGrossAnnual, months.Sum(m => m.Gross));
+            Assert.Equal(result.EstimatedCashNetAnnual, months.Sum(m => m.Net));
+        }
+    }
+
+    // Finding 9 (a). A year without rules runs on the nearest seeded year; the caller can ask which.
+    [Fact]
+    public void RulesYear_tells_which_year_s_rules_ran()
+    {
+        Assert.Equal(2026, MonthFigures.RulesYear(2026));
+        Assert.Equal(TaxYearTable.LastYear, MonthFigures.RulesYear(2030));
+        Assert.Equal(TaxYearTable.FirstYear, MonthFigures.RulesYear(2010));
+    }
+
+    // Finding 13: one count of the employed months. 2026-09-16 start: September 15/30, then 3 whole months.
+    [Fact]
+    public void The_month_fractions_add_up_to_the_months_the_calculator_counts()
+    {
+        var profile = Profile() with { EmploymentStart = new DateOnly(2026, 9, 16) };
+        var fractions = GermanCompensationCalculator.MonthFractions(profile, 2026);
+
+        Assert.Equal(0.5m, fractions[8]);
+        Assert.Equal(
+            GermanCompensationCalculator.Calculate(profile with { TaxYear = 2026 }).MonthsEmployedInYear,
+            fractions.Sum());
+    }
 }
