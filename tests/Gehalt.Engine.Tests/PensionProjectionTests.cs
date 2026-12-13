@@ -422,6 +422,63 @@ public sealed class PensionVariantsTests
         Assert.Empty(result.Excluded);
     }
 
+    private static decimal Cents(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// Finding 3. Row 1: 100 a month until 2026-12-31; row 2: 120 a month from 2027-01-01. Today 2026-12-13,
+    /// retirement 2056-07-01, 10 000 at 5 %: 354 months. Month 0 (13 Dec to 13 Jan) starts under row 1, which
+    /// ends before the month is over, so it pays nothing (the whole-month rule). Months 1 to 353 start under
+    /// row 2 and pay 120 each: expected = Project(Project(10 000, 0, 1), 120, 353), contributions ahead
+    /// 120 x 353 = 42 360. Without the fix only row 1 is read, 0 months are paid and the contributions are 0.
+    /// A first row that starts next month (2027-01-01, 100 a month) gives the same shape with 100.
+    /// </summary>
+    [Fact]
+    public void A_contribution_row_that_follows_an_ended_one_is_projected()
+    {
+        var calculator = new PensionProjectionCalculator();
+
+        var facts = Facts(
+            [Contract("Nachfolger", out var id)],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions:
+            [
+                Contribution(id, employee: 100m, until: new DateOnly(2026, 12, 31)),
+                Contribution(id, employee: 120m, from: new DateOnly(2027, 1, 1))
+            ]);
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+        Assert.Equal(354, row.MonthsToRetirement);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 1, 5m, 0m), 120m, 353, 5m, 0m)), row.ProjectedCapital);
+        Assert.Equal(42_360m, row.EmployeeContributionsAhead);
+
+        var later = Facts(
+            [Contract("Später", out var laterId)],
+            snapshots: [Snapshot(laterId, 10_000m)],
+            contributions: [Contribution(laterId, employee: 100m, from: new DateOnly(2027, 1, 1))]);
+        var laterRow = Assert.Single(Project(later).Projection!.Contracts);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 1, 5m, 0m), 100m, 353, 5m, 0m)), laterRow.ProjectedCapital);
+        Assert.Equal(35_300m, laterRow.EmployeeContributionsAhead);
+    }
+
+    /// <summary>
+    /// Finding 7. Cost 1.0 % until 2027-06-30, 10 000 at 5 %, 354 months. Months 0 to 5 end on or before
+    /// 2027-06-13, inside the cost's life; month 6 ends 2027-07-13, after it. Expected =
+    /// Project(Project(10 000, 0, 6, 5, 1), 0, 348, 5, 0). CostsApplied stays today's 1.0. Without the fix the
+    /// 1.0 % is taken for all 354 months (about 31 800 instead of about 42 000).
+    /// </summary>
+    [Fact]
+    public void A_cost_that_ends_inside_the_horizon_stops_being_charged()
+    {
+        var calculator = new PensionProjectionCalculator();
+        var contract = Contract("Kosten endet", out var id);
+        var facts = Facts([contract], [Snapshot(id, 10_000m)],
+            costs: [Cost("fund", 1.0m, id: id, until: new DateOnly(2027, 6, 30))]);
+
+        var row = Assert.Single(Project(facts).Projection!.Contracts);
+
+        Assert.Equal(1.0m, row.CostsApplied);
+        Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 6, 5m, 1m), 0m, 348, 5m, 0m)), row.ProjectedCapital);
+    }
+
     // ---- helpers ----
 
     private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
@@ -440,8 +497,8 @@ public sealed class PensionVariantsTests
         new(id, new DateOnly(2026, 1, 1), true, balance, guaranteedCapital, guaranteedAnnuity, Created);
 
     private static BavContributionFacts Contribution(
-        Guid id, decimal employee, decimal subsidy = 0m, DateOnly? until = null) =>
-        new(id, new DateOnly(2020, 1, 1), until, "monthly", employee, 0m, subsidy, Created);
+        Guid id, decimal employee, decimal subsidy = 0m, DateOnly? until = null, DateOnly? from = null) =>
+        new(id, from ?? new DateOnly(2020, 1, 1), until, "monthly", employee, 0m, subsidy, Created);
 
     private static BavCostFacts Cost(
         string kind, decimal percent, Guid? id = null, bool estimated = false, string timing = "ongoing",
