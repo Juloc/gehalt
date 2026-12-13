@@ -26,6 +26,9 @@ All agents stopped, no devq job queued. All work is pushed; nothing is merged in
 - Still to brief: salary services fixes 1, 2, 3 (service half), 4, 5, 6 (service half) on `m1b-data`, after `engine-history-fix` is merged; price index values (engine-history 8) looked up live.
 - Page drafts: Juloc/ui-designer `gehalt-m1-drafts` fixed (dark, phone tables, one add button, 2027 hint, lines chart, field width); the pictures were never shot (queue). Shoot script `/tmp/claude-1000/gehalt-shoot.sh` (scratch, may be gone): renders each draft at 375/1440, light/dark (`data-scheme="dark"` on html). Look, then send pictures to the coordinator.
 
+- Superseded scratch: `wip-integ-m1` (old combined check of 2027 + 1b + 2a; not needed, delete when clean).
+- Only on the old PC, not on GitHub: the draft shoot script and old screenshots in a scratch folder, local check caches. No keys, accounts or test data were set up here.
+
 ## Next
 - Re-plan M2 2b/2c and M3 without stopgaps once the base chief answers; meanwhile M3a/M3b (pension data, projection) if they need none of these parts.
 - After 18 Dec: the 2027 tariff and PNOG, once promulgated.
