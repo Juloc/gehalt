@@ -94,6 +94,9 @@ public sealed record ProfileTimeline(
 /// <summary>The row that becomes the first event when the first one is deleted, with its new full patch (JSON).</summary>
 public sealed record HistoryPromotion(Guid Id, string PatchJson);
 
+/// <summary>The result of <see cref="ProfileHistory.UpdatePatch"/>: the edited event's patch, and the row to promote to a full patch when the first event moved behind it (else null).</summary>
+public sealed record HistoryPatchUpdate(JsonObject Patch, HistoryPromotion? Promotion);
+
 public static class ProfileHistory
 {
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -107,32 +110,53 @@ public static class ProfileHistory
     /// <summary>
     /// The patch of an edited event: only what the user changed is merged into the event's own patch, so later events
     /// keep their own changes. Returns null when the event does not exist. Throws when the result is not a valid profile.
+    /// When the first event of the chain moves behind another one, that next event becomes the baseline and needs a
+    /// full patch (as on delete); it comes back as <see cref="HistoryPatchUpdate.Promotion"/> and the caller writes it in
+    /// the same transaction as the patch. The moved event's patch is then the difference to the promoted chain.
     /// </summary>
-    public static JsonObject? UpdatePatch(IReadOnlyList<RawHistoryRow> all, Guid ownerId, Guid id, DateOnly effectiveDate, CompensationProfileInput profile)
+    public static HistoryPatchUpdate? UpdatePatch(IReadOnlyList<RawHistoryRow> all, Guid ownerId, Guid id, DateOnly effectiveDate, CompensationProfileInput profile)
     {
         var currentRow = all.FirstOrDefault(x => x.Id == id);
         if (currentRow is null) return null;
 
-        var currentEntry = BuildEntries(all, ownerId).First(x => x.Id == id);
+        var entries = BuildEntries(all, ownerId);
+        var currentEntry = entries.First(x => x.Id == id);
         _ = GermanCompensationCalculator.Calculate(profile);
         var userEdits = BuildPatch(currentEntry.ResolvedProfile, profile);
+        var others = all.Where(x => x.Id != id)
+            .OrderBy(x => x.EffectiveDate).ThenBy(x => x.Sequence).ThenBy(x => x.CreatedAt)
+            .ToArray();
+
         // The state the event sits on. With an unchanged date the event keeps its place, so only the rows before it
         // count (the first of two events on one day starts from nothing and gets a full patch); a changed date puts
         // it behind everything on that date, as the store does.
-        var others = all.Where(x => x.Id != id);
-        var rowsBefore = effectiveDate == currentRow.EffectiveDate
+        IReadOnlyList<RawHistoryRow> chain = effectiveDate == currentRow.EffectiveDate
             ? others.Where(x => Precedes(x, currentRow)).ToArray()
-            : others.ToArray();
-        var insertionState = ResolveAtDate(rowsBefore, effectiveDate);
+            : others;
+
+        HistoryPromotion? promotion = null;
+        if (effectiveDate != currentRow.EffectiveDate && others.Length > 0
+            && Precedes(currentRow, others[0]) && others[0].EffectiveDate <= effectiveDate)
+        {
+            // The first event moves behind the next one: the next one is the new baseline.
+            var next = others[0];
+            var fullPatch = BuildPatch(null, entries.First(x => x.Id == next.Id).ResolvedProfile);
+            promotion = new HistoryPromotion(next.Id, fullPatch.ToJsonString(JsonOptions));
+            chain = chain.Select(x => x.Id == next.Id ? x with { Patch = fullPatch } : x).ToArray();
+        }
+
+        var insertionState = ResolveAtDate(chain, effectiveDate);
         var patch = insertionState is null
             ? BuildPatch(null, profile)
-            : MergePatchObjects(currentRow.Patch.AsObject(), userEdits);
+            : promotion is not null
+                ? BuildPatch(insertionState, profile)
+                : MergePatchObjects(currentRow.Patch.AsObject(), userEdits);
 
         var validationNode = insertionState is null
             ? ApplyPatch(null, patch)
             : ApplyPatch(JsonSerializer.SerializeToNode(insertionState, JsonOptions), patch);
         _ = DeserializeProfile(validationNode);
-        return patch;
+        return new HistoryPatchUpdate(patch, promotion);
     }
 
     /// <summary>Deleting the first event makes the next one the baseline: it needs a full patch. Null when nothing has to be promoted.</summary>

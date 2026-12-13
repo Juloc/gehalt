@@ -38,9 +38,11 @@ public sealed class ProfileHistoryTests
         var first = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
         Create(rows, new DateOnly(2024, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4 });
 
-        var patch = ProfileHistory.UpdatePatch(rows, Owner, first.Id, new DateOnly(2024, 1, 1), Profile(52_000m));
+        var update = ProfileHistory.UpdatePatch(rows, Owner, first.Id, new DateOnly(2024, 1, 1), Profile(52_000m));
 
-        Assert.NotNull(patch);
+        Assert.NotNull(update);
+        var patch = update.Patch;
+        Assert.Null(update.Promotion);
         Assert.NotNull(patch["name"]);
         Assert.Equal(52_000m, patch["annualGross"]!.GetValue<decimal>());
         Update(rows, first.Id, new DateOnly(2024, 1, 1), "Start", Profile(52_000m));
@@ -50,6 +52,32 @@ public sealed class ProfileHistoryTests
         Assert.Equal(1, entries[0].ResolvedProfile.TaxClass);
         Assert.Equal(52_000m, entries[1].ResolvedProfile.AnnualGross);
         Assert.Equal(4, entries[1].ResolvedProfile.TaxClass);
+    }
+
+    [Fact]
+    public void TheFirstEventCanMoveBehindTheSecond_AndTheSecondBecomesTheBaseline()
+    {
+        // Fails without the promotion: the state at 2026 was read from B's bare patch {annualGross} and the
+        // profile did not validate ("Name is required").
+        var rows = new List<RawHistoryRow>();
+        var a = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        var b = Create(rows, new DateOnly(2025, 1, 1), "salary", "Raise", Profile(60_000m));
+        var before = ProfileHistory.BuildEntries(rows, Owner).ToDictionary(x => x.Id, x => x.ResolvedProfile);
+        Assert.Equal(["annualGross"], ProfileHistory.ChangedFields(b.Patch));
+
+        var update = ProfileHistory.UpdatePatch(rows, Owner, a.Id, new DateOnly(2026, 1, 1), before[a.Id]);
+
+        Assert.NotNull(update);
+        Assert.NotNull(update.Promotion);
+        Assert.Equal(b.Id, update.Promotion.Id);
+        Assert.True(JsonNode.Parse(update.Promotion.PatchJson)!.AsObject().ContainsKey("name"), "B's patch is full");
+        Assert.Equal(["annualGross"], ProfileHistory.ChangedFields(update.Patch));
+
+        Update(rows, a.Id, new DateOnly(2026, 1, 1), "Start", before[a.Id]);
+        var after = ProfileHistory.BuildEntries(rows, Owner);
+        Assert.Equal([b.Id, a.Id], after.Select(x => x.Id));
+        Assert.Equal(before[b.Id], after[0].ResolvedProfile);
+        Assert.Equal(before[a.Id], after[1].ResolvedProfile);
     }
 
     [Fact]
@@ -191,8 +219,14 @@ public sealed class ProfileHistoryTests
 
     private static void Update(List<RawHistoryRow> rows, Guid id, DateOnly date, string title, CompensationProfileInput profile)
     {
-        var patch = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
-        Assert.NotNull(patch);
+        var update = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
+        Assert.NotNull(update);
+        var patch = update.Patch;
+        if (update.Promotion is { } promotion)
+        {
+            var at = rows.FindIndex(x => x.Id == promotion.Id);
+            rows[at] = rows[at] with { Patch = JsonNode.Parse(promotion.PatchJson)! };
+        }
         var index = rows.FindIndex(x => x.Id == id);
         // As the store does: an unchanged date keeps the place, a new date goes behind the events of that date.
         var sequence = rows[index].EffectiveDate == date
