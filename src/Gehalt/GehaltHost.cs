@@ -5,6 +5,8 @@ using Base.Service;
 using Base.Ui;
 using Base.Web;
 using Base.Web.Settings;
+using Gehalt.Integrations.Paperless;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Gehalt;
 
@@ -27,7 +29,7 @@ public static class GehaltHost
         // the file part (decision 407): a person keeps files, attaches them to an entry and shares one by link; the page /files is in the menu
         Files = new FilesOptions(),
         // the one setting of the list: the person's own filter, which is also the default of the "open only" choice
-        Settings = [SettingRule.Bool("items.hideDone", SettingScope.Person)],
+        Settings = [SettingRule.Bool("items.hideDone", SettingScope.Person), PaperlessSettings.SearchMinutesRule],       // slice 2b: how often a Paperless is searched
         // the menu: the list, and the settings at the foot (and in the person menu)
         Places =
         [
@@ -41,8 +43,8 @@ public static class GehaltHost
         Roles =
         [
             new(Roles.Admin, new Localized("Administrator", "Administration")),
-            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write", "salary.read", "salary.write"]),
-            new("viewer", new Localized("Viewer", "Leser"), ["items.read", "salary.read"]),
+            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write", "salary.read", "salary.write", "documents.read", "documents.write"]),
+            new("viewer", new Localized("Viewer", "Leser"), ["items.read", "salary.read", "documents.read"]),
         ],
     };
 
@@ -68,6 +70,9 @@ public static class GehaltHost
         if (args.Contains(DeskDemoFlag))
             definition = definition with { Desk = new Base.Web.Desk.DeskOptions { Apps = _ => [new("todo", "Todo", "/icon.svg", "/", Symbol: "check"), new("calendar", "Calendar", "/icon.svg", "https://calendar.example.com/", "dates", Symbol: "calendar"), new("notes", "Notes", "/icon.svg", "https://notes.example.com/", Symbol: "school")] } };
         builder.Services.AddSingleton<AppAudit>();          // the audit row of every write of the salary services (stopgap, C-14)
+        // slice 2b: the Paperless reader (stopgap for the base, C-14; TryAdd so a test can put a fake source first) and the save of a file the server has
+        builder.Services.TryAddSingleton<IPaperlessSource>(sp => new PaperlessClient(sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<ServerFileSave>();
         builder.AddBase(definition);
         var app = builder.Build();
         app.UseBase();
