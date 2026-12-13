@@ -1058,6 +1058,18 @@ public sealed class CompensationCalculatorTests
         Assert.Equal((decimal)expected, GermanCompensationCalculator.IncomeTax(income, 2026));
     }
 
+    // Finding 5. §39b Abs. 2 Satz 5 Nr. 2 EStG: Sonderausgaben-Pauschbetrag "(§ 10c Satz 1)" in classes I to V, i.e. 36 EUR;
+    // the doubling of §10c Satz 2 is not named. Same profile in class I and III -> the same taxable income.
+    // Fails without the fix: class III deducted 72 EUR, so its taxable income was 36 EUR lower.
+    [Fact]
+    public void ClassIii_UsesTheSingleSpecialExpenseLumpSum()
+    {
+        var one = GermanCompensationCalculator.WageTax(60_000m, BasicProfile(60_000m) with { TaxClass = 1, TaxYear = 2026 });
+        var three = GermanCompensationCalculator.WageTax(60_000m, BasicProfile(60_000m) with { TaxClass = 3, TaxYear = 2026 });
+
+        Assert.Equal(one.EstimatedTaxableIncomeAnnual, three.EstimatedTaxableIncomeAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,

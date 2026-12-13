@@ -187,12 +187,9 @@ public static class GermanCompensationCalculator
         Validate(input);
         var gross = Math.Max(0m, annualTaxableGross);
         var employeeLump = input.TaxClass == 6 ? 0m : year.EmployeeLumpSum;
-        var specialExpense = input.TaxClass switch
-        {
-            6 => 0m,
-            3 => year.SpecialExpenseLumpSum * 2m,
-            _ => year.SpecialExpenseLumpSum
-        };
+        // §39b Abs. 2 Satz 5 Nr. 2 EStG names only §10c Satz 1 (36 EUR) for classes I to V; the doubling in §10c
+        // Satz 2 is not named, so class III gets the same single lump sum (PAP: SAP = 36).
+        var specialExpense = input.TaxClass == 6 ? 0m : year.SpecialExpenseLumpSum;
         var singleParent = input.TaxClass == 2 ? year.SingleParentRelief : 0m;
         var provisionAllowance = WageTaxProvisionAllowance(gross, input, year);
         var taxableIncome = Math.Max(0m, gross - employeeLump - specialExpense - singleParent - provisionAllowance - Math.Max(0m, input.AnnualTaxAllowance));
