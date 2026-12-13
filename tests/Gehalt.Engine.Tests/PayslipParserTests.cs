@@ -190,4 +190,54 @@ public sealed class PayslipParserTests
         Assert.Equal(3_500m, PayslipTextParser.Parse("Lohnsteuer ..... 3.500,00").WageTax);
         Assert.Equal(12.34m, PayslipTextParser.Parse("Lohnsteuer 12.34").WageTax);
     }
+
+    // Review finding 3: the period was the first MM.YYYY anywhere, also the tail of a full date.
+    // Without the boundaries the first input reads 2020-09-30 (of "01.09.2020") and the second reads March 2026 (of "05.03.2026").
+    [Theory]
+    [InlineData("Eintrittsdatum 01.09.2020\nAbrechnung 02.2026", 2026, 2, 28)]
+    [InlineData("Abrechnung Februar 2026\nDruckdatum 05.03.2026", 2026, 2, 28)]
+    public void Period_IsNotTheTailOfAFullDate(string text, int year, int month, int day)
+    {
+        Assert.Equal(new DateOnly(year, month, day), PayslipTextParser.Parse(text).Period);
+    }
+
+    // Finding 4 (payslip part): "Dez. 2026" and "Dez 2026" were not read. Without the short names no period is found.
+    [Theory]
+    [InlineData("Abrechnung Dez. 2026", 2026, 12, 31)]
+    [InlineData("Abrechnung Dez 2026", 2026, 12, 31)]
+    [InlineData("Abrechnung Sept. 2026", 2026, 9, 30)]
+    public void Period_ReadsShortMonthNames(string text, int year, int month, int day)
+    {
+        Assert.Equal(new DateOnly(year, month, day), PayslipTextParser.Parse(text).Period);
+    }
+
+    // Month names go by text order, not calendar order: without the fix "Januar 2020" (earlier in the calendar) wins.
+    [Fact]
+    public void Period_FirstMonthNameInTheText_Wins()
+    {
+        Assert.Equal(new DateOnly(2026, 12, 31), PayslipTextParser.Parse("Abrechnung Dezember 2026, Eintritt seit Januar 2020").Period);
+    }
+
+    // Finding 9 hardening: a text that is mostly blank must not hang the period regex (cubic on one long whitespace run).
+    // Without the collapse of blank lines this input takes minutes.
+    [Theory]
+    [InlineData('\n')]
+    [InlineData('\u2003')]
+    public void Period_AfterALongBlankRun_ReturnsAtOnce(char blank)
+    {
+        var text = new string(blank, 20_000) + "Abrechnung 02.2026";
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = PayslipTextParser.Parse(text);
+
+        Assert.Equal(new DateOnly(2026, 2, 28), result.Period);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2));
+    }
+
+    // The no-break space stands for a space: without the change "rv an" does not match "rv\u00A0an".
+    [Fact]
+    public void NoBreakSpace_IsASpace()
+    {
+        Assert.Equal(144m, PayslipTextParser.Parse("RV\u00A0AN 144,00").PensionInsurance);
+    }
 }

@@ -119,20 +119,28 @@ public static partial class PayslipTextParser
                 return new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         }
 
-        var months = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["januar"] = 1, ["februar"] = 2, ["märz"] = 3, ["maerz"] = 3, ["april"] = 4,
-            ["mai"] = 5, ["juni"] = 6, ["juli"] = 7, ["august"] = 8, ["september"] = 9,
-            ["oktober"] = 10, ["november"] = 11, ["dezember"] = 12
-        };
-        foreach (var pair in months)
-        {
-            var match = Regex.Match(text, $@"\b{Regex.Escape(pair.Key)}\s+(20\d{{2}})\b", RegexOptions.IgnoreCase);
-            if (match.Success && int.TryParse(match.Groups[1].Value, out var year))
-                return new DateOnly(year, pair.Value, DateTime.DaysInMonth(year, pair.Value));
-        }
+        // One pass over all names: the FIRST in the text wins, not the first in calendar order (review, month-name order).
+        var named = MonthNameRegex().Match(text);
+        if (named.Success && int.TryParse(named.Groups[2].Value, out var namedYear))
+            return new DateOnly(namedYear, MonthNumber(named.Groups[1].Value), DateTime.DaysInMonth(namedYear, MonthNumber(named.Groups[1].Value)));
         return null;
     }
+
+    private static int MonthNumber(string name) => name.ToLowerInvariant() switch
+    {
+        "januar" or "jan" => 1,
+        "februar" or "feb" => 2,
+        "märz" or "maerz" or "mrz" => 3,
+        "april" or "apr" => 4,
+        "mai" => 5,
+        "juni" or "jun" => 6,
+        "juli" or "jul" => 7,
+        "august" or "aug" => 8,
+        "september" or "sept" or "sep" => 9,
+        "oktober" or "okt" => 10,
+        "november" or "nov" => 11,
+        _ => 12,
+    };
 
     /// <summary>
     /// Hier stand ein eigener Zahlenleser, der <see cref="ImportNumber"/> fast nachbaute und an einer
@@ -160,16 +168,22 @@ public static partial class PayslipTextParser
         }
     }
 
+    // Every white space except the line break becomes one space (a no-break space too, so "rv an" matches), and a run
+    // of blank lines becomes one line break: this bounds the whitespace runs the period pattern scans (review finding 9).
     private static string Normalize(string text)
     {
         var builder = new StringBuilder(text.Length);
-        foreach (var c in text.Replace('\r', '\n')) builder.Append(char.IsControl(c) && c != '\n' ? ' ' : c);
-        return Regex.Replace(builder.ToString(), "[ \\t]+", " ").ToLowerInvariant();
+        foreach (var c in text.Replace('\r', '\n')) builder.Append(c != '\n' && (char.IsControl(c) || char.IsWhiteSpace(c)) ? ' ' : c);
+        var spaced = Regex.Replace(builder.ToString(), "[ \\t]+", " ");
+        return Regex.Replace(spaced, "\\n[ \\n]*", "\n").ToLowerInvariant();
     }
 
     [GeneratedRegex(@"(?<!\d)([-+]?\d{1,3}(?:[. ]\d{3})*(?:,\d{2})|[-+]?\d+(?:,\d{2})|(?<!\.)[-+]?\d+\.\d{2}(?![.\d]))(?:\s*(?:€|eur))?", RegexOptions.IgnoreCase)]
     private static partial Regex MoneyRegex();
 
-    [GeneratedRegex(@"(?:abrechnungs(?:monat|zeitraum)?|monat|für|fuer)?\s*[:\-]?\s*(0?[1-9]|1[0-2])[./-](20\d{2})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:abrechnungs(?:monat|zeitraum)?|monat|für|fuer)?\s*[:\-]?\s*(?<!\d)(?<!\d[./-])(0?[1-9]|1[0-2])[./-](20\d{2})(?!\d)", RegexOptions.IgnoreCase)]
     private static partial Regex PeriodRegex();
+
+    [GeneratedRegex(@"\b(januar|jan|februar|feb|märz|maerz|mrz|april|apr|mai|juni|jun|juli|jul|august|aug|september|sept|sep|oktober|okt|november|nov|dezember|dez)\.?\s+(20\d{2})\b", RegexOptions.IgnoreCase)]
+    private static partial Regex MonthNameRegex();
 }
