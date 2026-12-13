@@ -62,16 +62,125 @@ public sealed class JobRadCalculatorTests
     }
 
     [Fact]
-    public void EmployerSubsidy_ReducesTheNetCostWithoutDoubleCounting()
+    public void EmployerSavings_AreOnlyTheEmployerSocialContributions_NotTheConvertedGross()
     {
+        // Von Hand: Rate 100 EUR, geldwerter Vorteil 7 EUR (3.000 EUR UVP) -> die SV-Basis sinkt um 93 EUR im Monat
+        // = 1.116 EUR im Jahr; Arbeitgeberanteil 21,15 % -> 236,03 EUR im Jahr = 19,67 EUR im Monat. Der Arbeitgeber
+        // zahlt die weggefallenen 100 EUR Bruttogehalt als Rate an den Leasinggeber, das ist keine Ersparnis
+        // (vorher: 119,67 EUR, weil das umgewandelte Brutto mitgezaehlt wurde).
+        var result = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m), Cash(2_400m)));
+
+        Assert.InRange(result.Employer.MonthlySavingsFromLowerContributions, 19.66m, 19.68m);
+    }
+
+    [Fact]
+    public void EmployerSubsidy_IsPaidOutOfTheSavings_AndCanTurnTheNetBenefitNegative()
+    {
+        // Von Hand: Zuschuss 40 EUR -> der Arbeitnehmer wandelt nur 60 EUR um; die SV-Basis sinkt um 60 - 7 = 53 EUR
+        // im Monat = 636 EUR im Jahr; 21,15 % -> 134,51 EUR = 11,21 EUR im Monat. Davon gehen 40 EUR Zuschuss ab:
+        // 11,21 - 40 = -28,79 EUR (vorher: +31,21 EUR "Nutzen").
         var withoutSubsidy = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m), Cash(2_400m)));
         var withSubsidy = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m, subsidy: 40m), Cash(2_400m)));
 
-        // Only the employee's own 60 € still leaves the gross salary - less than the full 100 €, so the net
-        // hit shrinks, but it does not vanish (the subsidy is not the employee's own money either way).
+        Assert.InRange(withSubsidy.Employer.MonthlySavingsFromLowerContributions, 11.20m, 11.22m);
+        Assert.Equal(40m, withSubsidy.Employer.MonthlySubsidyPassedToEmployee);
+        Assert.InRange(withSubsidy.Employer.MonthlyNetBenefit, -28.80m, -28.78m);
+        // Nur die eigenen 60 EUR verlassen noch das Brutto: der Netto-Verlust schrumpft, verschwindet aber nicht.
         Assert.True(withSubsidy.NetMonthlyImpact > withoutSubsidy.NetMonthlyImpact);
         Assert.True(withSubsidy.NetMonthlyImpact < 0m);
     }
+
+    [Fact]
+    public void PartYearProfile_GivesTheSameMonthlyFiguresAsAFullYear()
+    {
+        // Fails without the fix: the annual deltas were scaled by the 4 employed months and then divided by 12,
+        // so every monthly figure was a third of the real one.
+        var full = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(), Cash(2_400m)));
+        var part = JobRadCalculator.Compare(new(Salary(60_000m) with { EmploymentStart = new DateOnly(2026, 9, 1) }, Leasing(), Cash(2_400m)));
+
+        Assert.Equal(full.NetMonthlyImpact, part.NetMonthlyImpact);
+        Assert.Equal(full.Employer, part.Employer);
+        Assert.Equal(full.SocialBenefitEstimates, part.SocialBenefitEstimates);
+        Assert.Equal(full.Pension.LostEntgeltpunkteOverTerm, part.Pension.LostEntgeltpunkteOverTerm);
+    }
+
+    [Fact]
+    public void PartYearProfile_StillSeesTheContributionCeiling()
+    {
+        // Fails without the fix: the 4/12 pension base (33.800 EUR) was compared with the full-year ceiling.
+        var result = JobRadCalculator.Compare(new(Salary(150_000m) with { EmploymentStart = new DateOnly(2026, 9, 1) }, Leasing(), Cash(2_400m)));
+
+        Assert.True(result.Pension.AboveContributionCeiling);
+    }
+
+    [Fact]
+    public void SocialBenefitEstimates_UseTheContributoryPay_NotTheCashGrossDelta()
+    {
+        // Von Hand (60.000 EUR, Rate 100, UVP 3.000 EUR): beitragspflichtiges Entgelt sinkt um 100 - 7 = 93 EUR im
+        // Monat. Krankengeld 70 % = -65,10; ALG I 60 % = -55,80; Elterngeld 65 % = -60,45 (vorher: -70,00 usw.).
+        var result = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m), Cash(2_400m)));
+
+        Assert.Equal(-65.10m, Estimate(result, "Krankengeld"));
+        Assert.Equal(-55.80m, Estimate(result, "Arbeitslosengeld I"));
+        Assert.Equal(-60.45m, Estimate(result, "Elterngeld"));
+    }
+
+    [Fact]
+    public void SocialBenefitEstimates_AreCappedAtTheCeilingOfEachBenefit()
+    {
+        // 80.000 EUR: Monatsentgelt 6.666,67 EUR liegt ueber der KV-Grenze (69.750 EUR = 5.812,50 EUR) auch nach
+        // der Umwandlung -> Krankengeld 0; unter der RV-Grenze (101.400 EUR) -> ALG I wie bei 60.000 EUR: -55,80.
+        var result = JobRadCalculator.Compare(new(Salary(80_000m), Leasing(rate: 100m), Cash(2_400m)));
+
+        Assert.Equal(0m, Estimate(result, "Krankengeld"));
+        Assert.Equal(-55.80m, Estimate(result, "Arbeitslosengeld I"));
+    }
+
+    [Fact]
+    public void SocialBenefitEstimates_AreEmptyAboveBothCeilings()
+    {
+        // 150.000 EUR bleibt ueber beiden Grenzen: das beitragspflichtige Entgelt aendert sich nicht.
+        var result = JobRadCalculator.Compare(new(Salary(150_000m), Leasing(rate: 100m), Cash(2_400m)));
+
+        Assert.Empty(result.SocialBenefitEstimates);
+    }
+
+    [Fact]
+    public void GehaltsextraCostsNothing_AndItsComparisonSaysSo()
+    {
+        // Der Arbeitgeber zahlt die Rate: eigene Kosten 0, Barkauf 2.400 EUR -> Leasing ist um 2.400 EUR guenstiger.
+        // Fails without the fix: the lease total was the full gross rate, 100 x 36 = 3.600 EUR (difference -1.200).
+        var result = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m, salaryConversion: false), Cash(2_400m)));
+
+        Assert.Equal(0m, result.TotalLeaseCostUntilOwnership);
+        Assert.Equal(2_400m, result.DifferenceLeasingVsCash);
+    }
+
+    [Fact]
+    public void ConversionLeaseCost_IsTheNetLossOverTheTerm_NotTheGrossRate()
+    {
+        // Eigene Kosten = Netto-Verlust x 36 Monate (der Steuer- und SV-Vorteil ist schon abgezogen), also unter
+        // der Brutto-Rate 100 x 36 = 3.600 EUR. Von Hand grob: 93 EUR weniger Bemessung x ca. 0,57 Abgaben
+        // = ca. 53 EUR gespart -> ca. -47 EUR im Monat.
+        var result = JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: 100m), Cash(2_400m)));
+
+        Assert.InRange(result.NetMonthlyImpact, -55m, -40m);
+        Assert.Equal(-result.NetMonthlyImpact * 36m, result.TotalLeaseCostUntilOwnership);
+        Assert.Equal(2_400m - result.TotalLeaseCostUntilOwnership, result.DifferenceLeasingVsCash);
+    }
+
+    [Fact]
+    public void TheInputIsValidated()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => JobRadCalculator.Compare(new(Salary(60_000m), Leasing(term: -36), Cash(2_400m))));
+        Assert.Throws<ArgumentOutOfRangeException>(() => JobRadCalculator.Compare(new(Salary(60_000m), Leasing(listPrice: -3_000m), Cash(2_400m))));
+        Assert.Throws<ArgumentOutOfRangeException>(() => JobRadCalculator.Compare(new(Salary(60_000m), Leasing(rate: -1m), Cash(2_400m))));
+        Assert.Throws<ArgumentOutOfRangeException>(() => JobRadCalculator.Compare(new(Salary(60_000m), Leasing(subsidy: -1m), Cash(2_400m))));
+        Assert.Throws<ArgumentOutOfRangeException>(() => JobRadCalculator.Compare(new(Salary(60_000m), Leasing(), Cash(-1m))));
+    }
+
+    private static decimal Estimate(JobRadResult result, string label) =>
+        result.SocialBenefitEstimates.Single(e => e.Label == label).MonthlyDeltaEstimate;
 
     [Fact]
     public void PensionImpact_IsZeroWhenAlreadyAboveTheContributionCeiling()
@@ -131,7 +240,11 @@ public sealed class JobRadCalculatorTests
             Cash(2_100m)));
 
         Assert.Equal(2_100m, result.ComparableCashPurchaseCost);
-        Assert.Equal(result.TotalLeaseCostUntilOwnership - result.ComparableCashPurchaseCost, -result.DifferenceLeasingVsCash);
+        // Rate 90 EUR: die Umwandlung kostet netto weniger als die 90 EUR Brutto, also ist Leasing hier bei
+        // 36 Monaten ohne Uebernahmepreis guenstiger als 2.100 EUR bar: die Differenz ist positiv und gleich
+        // 2.100 EUR minus dem Netto-Verlust ueber die Laufzeit.
+        Assert.Equal(2_100m + result.NetMonthlyImpact * 36m, result.DifferenceLeasingVsCash);
+        Assert.InRange(result.TotalLeaseCostUntilOwnership, 1_300m, 1_800m);
     }
 
     [Fact]
