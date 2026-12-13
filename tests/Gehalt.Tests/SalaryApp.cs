@@ -26,7 +26,7 @@ public class SalaryApp : IAsyncLifetime
     }
 
     /// <summary>The app; skips the test without a database on a developer's machine and fails it in CI (TEST-01).</summary>
-    public AppKit Kit
+    internal AppKit Kit
     {
         get
         {
