@@ -1169,6 +1169,18 @@ public sealed class CompensationCalculatorTests
         Assert.Equal(12_253m, tax.EstimatedTaxableIncomeAnnual);
     }
 
+    // Finding 12: the cap is pinned by its value, not only by "a cap exists". Employee pension share 9,3 % of the
+    // ceiling: 2027 106.200 x 0,093 = 9.876,60; 2026 101.400 x 0,093 = 9.430,20.
+    [Theory]
+    [InlineData(2027, 9_876.60)]
+    [InlineData(2026, 9_430.20)]
+    public void PensionContribution_IsCappedAtTheCeilingValueOfTheYear(int year, double expected)
+    {
+        var result = GermanCompensationCalculator.Calculate(BasicProfile(250_000m) with { TaxYear = year });
+
+        Assert.Equal((decimal)expected, result.SocialInsurance.PensionAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,

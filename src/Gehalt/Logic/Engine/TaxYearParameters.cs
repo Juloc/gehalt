@@ -214,6 +214,7 @@ public static class TaxYearTable
     /// Resolves the parameter set for a year. An unset year (and any year after the newest seeded one) uses the
     /// newest seeded year; a year before the first seeded one uses the first seeded year, which is the closest
     /// law we have. Never throws, so an odd snapshot year can never break a calculation.
+    /// A null year is the newest row, which is not necessarily the year of today: callers set the year (DECISIONS 21).
     /// </summary>
     public static TaxYearParameters Get(int? year)
     {
