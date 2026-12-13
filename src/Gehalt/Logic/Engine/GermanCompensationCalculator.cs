@@ -12,13 +12,13 @@ namespace Gehalt.Engine;
 public static class GermanCompensationCalculator
 {
     // Kept as compile-time constants for callers and tests that pin the current year; they are cross-checked
-    // against the 2026 row of <see cref="TaxYearTable"/> by a unit test so they cannot silently drift.
-    public const decimal HealthCareContributionCeiling2026 = 69_750m;
-    public const decimal PensionUnemploymentContributionCeiling2026 = 101_400m;
-    public const decimal BavTaxFreeLimit2026 = PensionUnemploymentContributionCeiling2026 * 0.08m;
-    public const decimal BavSocialFreeLimit2026 = PensionUnemploymentContributionCeiling2026 * 0.04m;
+    // against the current-year row of <see cref="TaxYearTable"/> by a unit test so they cannot silently drift.
+    public const decimal HealthCareContributionCeiling = 76_500m;
+    public const decimal PensionUnemploymentContributionCeiling = 106_200m;
+    public const decimal BavTaxFreeLimit = PensionUnemploymentContributionCeiling * 0.08m;
+    public const decimal BavSocialFreeLimit = PensionUnemploymentContributionCeiling * 0.04m;
 
-    public const int CurrentTaxYear = 2026;
+    public const int CurrentTaxYear = 2027;
 
     public static CompensationCalculationResult Calculate(CompensationProfileInput input)
     {
@@ -166,7 +166,7 @@ public static class GermanCompensationCalculator
         TaxYearTable.Get(taxYear).IncomeTax.Tax(taxableIncome);
 
     /// <summary>§32a EStG income tax for the current tax year.</summary>
-    public static decimal IncomeTax2026(decimal taxableIncome) => IncomeTax(taxableIncome, CurrentTaxYear);
+    public static decimal IncomeTaxCurrentYear(decimal taxableIncome) => IncomeTax(taxableIncome, CurrentTaxYear);
 
     /// <summary>
     /// Tax-class-aware wage-tax planning calculation derived from the BMF PAP structure, using the parameters of
@@ -179,7 +179,7 @@ public static class GermanCompensationCalculator
         WageTax(annualTaxableGross, input, TaxYearTable.Resolve(input));
 
     /// <summary>Wage tax pinned to the current tax year, regardless of the profile's tax year.</summary>
-    public static TaxBreakdown WageTax2026(decimal annualTaxableGross, CompensationProfileInput input) =>
+    public static TaxBreakdown WageTaxCurrentYear(decimal annualTaxableGross, CompensationProfileInput input) =>
         WageTax(annualTaxableGross, input, TaxYearTable.Get(CurrentTaxYear));
 
     private static TaxBreakdown WageTax(decimal annualTaxableGross, CompensationProfileInput input, TaxYearParameters year)
