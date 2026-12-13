@@ -322,7 +322,7 @@ public static class TaxYearTable
             Year(2025,
                 new IncomeTaxTariff(12_096m, 17_443m, 932.30m, 1_400m, 68_480m, 176.64m, 2_397m, 1_015.13m,
                     277_825m, 0.42m, 10_911.92m, 0.45m, 19_246.67m),
-                soliLimit: 19_450m, soliGlide: 0.119m,
+                soliLimit: 19_950m, soliGlide: 0.119m,
                 employeeLumpSum: 1_230m, singleParent: 4_260m, childAllowance: 9_600m,
                 averageAdditional: 0.025m, additionalEmployeeShare: 0.5m,
                 unemployment: 0.026m, care: 0.036m, childless: 0.006m, childDiscount: 0.0025m,
@@ -330,7 +330,9 @@ public static class TaxYearTable
                 provisionPhaseIn: 1.00m,
                 averageEarnings: 49147m, currentPensionValue: 40.79m,
                 source: "§32a EStG 2025 (Steuerfortentwicklungsgesetz); SVRechGrV 2025 — first year with a "
-                    + "unified east/west pension ceiling; PV 3,60 %; Ø Zusatzbeitrag 2,5 %"),
+                    + "unified east/west pension ceiling; PV 3,60 %; Ø Zusatzbeitrag 2,5 %; Soli-Freigrenze "
+                    + "19.950 € (§3 Abs. 3 SolzG 1995 as changed by Art. 3 SteFeG, BGBl. 2024 I Nr. 449, first "
+                    + "applied 2025 per §6 Abs. 26 SolzG; amounts in BT-Drs. 20/12778; 20.350 € from 2026)"),
 
             Year(2026,
                 new IncomeTaxTariff(12_348m, 17_799m, 914.51m, 1_400m, 69_878m, 173.10m, 2_397m, 1_034.87m,

@@ -1026,6 +1026,24 @@ public sealed class CompensationCalculatorTests
     private static string Serialize(CompensationCalculationResult result) =>
         System.Text.Json.JsonSerializer.Serialize(result);
 
+    // Finding 1 (engine tax review 2026-12-13). §3 Abs. 3 SolzG 1995 as changed by Art. 3 SteFeG (BGBl. 2024 I Nr. 449,
+    // BT-Drs. 20/12778): Freigrenze 19.950 EUR for 2025 (20.350 EUR from 2026). Class I, 2025, BW, no church, childless,
+    // Zusatzbeitrag 2,5 %, gross 90.000: taxable income 73.319, wage tax 19.882 (under 19.950) -> Soli 0.
+    // Fails without the fix: the row held 19.450, so Soli was 0,119 * (19.882 - 19.450) = 51,42 EUR.
+    [Fact]
+    public void Soli2025_WageTaxBelow19950_IsExempt()
+    {
+        var profile = new CompensationProfileInput(
+            Name: "Soli2025", AnnualGross: 90_000m, StateCode: "BW", TaxClass: 1, TaxYear: 2025,
+            ChildlessCareSurcharge: true, HealthInsuranceAdditionalRatePercent: 2.5m);
+
+        var tax = GermanCompensationCalculator.WageTax(90_000m, profile);
+
+        Assert.Equal(73_319m, tax.EstimatedTaxableIncomeAnnual);
+        Assert.InRange(tax.EstimatedIncomeTaxAnnual, 19_882m, 19_882.06m);
+        Assert.Equal(0m, tax.EstimatedSolidaritySurchargeAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,
