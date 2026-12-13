@@ -605,7 +605,7 @@ public static class GermanCompensationCalculator
     private static CompensationAssumptions Assumptions(TaxYearParameters year) => new(
         year.Year,
         "tax-class-aware annualized wage-tax planning estimate",
-        $"BMF PAP {year.Year} / EStG §32a {year.Year}; tax classes 1-6, tax-class-IV factor and statutory-insurance Vorsorgepauschale modeled locally",
+        $"BMF PAP {year.TariffYear} / EStG §32a {year.TariffYear}; tax classes 1-6, tax-class-IV factor and statutory-insurance Vorsorgepauschale modeled locally",
         $"BMAS/BMG/BA {year.Year} contribution rates and ceilings ({year.SourceNote})",
         InflationIndex.Source,
         InflationIndex.DataAsOf,

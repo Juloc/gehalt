@@ -100,6 +100,9 @@ public sealed record IncomeTaxTariff(
 /// </summary>
 public sealed record TaxYearParameters(
     int Year,
+    // The year whose §32a tariff / BMF PAP the row really uses: equal to Year, except while the next year's tariff
+    // is not law yet (the 2027 row keeps the 2026 tariff on purpose, DECISIONS 15).
+    int TariffYear,
     IncomeTaxTariff IncomeTax,
     // Solidaritätszuschlag (SolzG 1995). The exemption limit is the annual wage-tax Freigrenze for tax classes
     // I/II/IV/V/VI; class III uses twice the amount.
@@ -359,7 +362,9 @@ public static class TaxYearTable
                 averageEarnings: 53_452m, currentPensionValue: 42.52m,
                 source: "SVRechGrV 2027 (BR-Drs. 576/26); Ø Zusatzbeitrag 2,9 %; tariff, allowances and PV "
                     + "childless surcharge still 2026 law until the Einkommensteuerreformgesetz 2027 and the "
-                    + "PNOG are promulgated (BMF 4 Dec 2026: PAP 2026 continues)")
+                    + "PNOG are promulgated (BMF 4 Dec 2026: PAP 2026 continues); pension value 42,52 € is the "
+                    + "one of 1 July 2026 until the Rentenwertbestimmungsverordnung 2027 exists",
+                tariffYear: 2026)
         };
 
         return years.ToDictionary(y => y.Year);
@@ -385,8 +390,10 @@ public static class TaxYearTable
         decimal provisionPhaseIn,
         decimal averageEarnings,
         decimal currentPensionValue,
-        string source) => new(
+        string source,
+        int? tariffYear = null) => new(
             year,
+            tariffYear ?? year,
             tariff,
             Soli,
             soliLimit,

@@ -1129,6 +1129,20 @@ public sealed class CompensationCalculatorTests
         Assert.Equal(5_631.34m, result.SocialInsurance.PensionAnnual);
     }
 
+    // Finding 7. The 2027 row keeps the 2026 tariff on purpose (DECISIONS 15), so its source text must say PAP 2026.
+    // Fails without the fix: the text was built from the row's year and printed "BMF PAP 2027 / EStG §32a 2027".
+    [Theory]
+    [InlineData(2027, "PAP 2026")]
+    [InlineData(2026, "PAP 2026")]
+    [InlineData(2025, "PAP 2025")]
+    public void TaxSource_NamesTheYearOfTheTariffReallyUsed(int taxYear, string expected)
+    {
+        var result = GermanCompensationCalculator.Calculate(BasicProfile(60_000m) with { TaxYear = taxYear });
+
+        Assert.Contains(expected, result.Assumptions.TaxSource);
+        if (taxYear == 2027) Assert.DoesNotContain("PAP 2027", result.Assumptions.TaxSource);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,
