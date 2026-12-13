@@ -35,8 +35,8 @@ public sealed class ReadTimeline(Zones zones, TimeProvider time) : Service<Timel
 }
 
 /// <summary>
-/// The twelve months of a year from one run of the engine for the profile in force on 1 July of that year (or the newest one of that year). Every row is "computed": payslips come in milestone 2.
-/// Empty when no profile is in force.
+/// The twelve months of a year from one run of the engine for the profile in force on 1 July of that year (or the newest one of that year). A month with a confirmed payslip takes the payslip's gross and net and says <c>payslip</c>
+/// (ARCHITECTURE 3); the others are "computed". Empty when no profile is in force and no payslip is there.
 /// </summary>
 [ServiceEndpoint("GET", "/api/salary/months")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
@@ -51,14 +51,18 @@ public sealed class ReadMonthFigures : Service<MonthsQuery, IReadOnlyList<MonthR
         var batch = c.Sql.Batch();
         var history = batch.Add(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.UserId);
         var saved = batch.Add(SalaryRows.ProfileSql, SalaryRows.ReadProfile, c.UserId);
+        var slips = batch.Add("select extract(month from period)::int, gross, net from payslips where user_id = $1 and period >= $2 and period < $3", static r => (Month: r.GetInt32(0), Gross: r.GetDecimal(1), Net: r.GetDecimal(2)), c.UserId, new DateOnly(c.In.Year, 1, 1), new DateOnly(c.In.Year + 1, 1, 1));
         await batch.RunAsync(c.Ct);
         var year = c.In.Year;
         var profile = SalaryRows.InForce(history.Items, saved.Items.Count == 0 ? null : saved.Items[0].Profile, new DateOnly(year, 7, 1))
             ?? SalaryRows.InForce(history.Items, null, new DateOnly(year, 12, 31));
-        if (profile is null) return new List<MonthRow>();
         IReadOnlyList<MonthFigure> months = [];
-        if (SalaryRows.Guard(() => months = MonthFigures.For(profile, year), "profile.invalid") is { } error) return error;
-        return months.Select(m => new MonthRow(m.Month, m.Gross, m.Net, "computed")).ToList();
+        if (profile is not null && SalaryRows.Guard(() => months = MonthFigures.For(profile, year), "profile.invalid") is { } error) return error;
+        var payslips = slips.Items.ToDictionary(p => p.Month);
+        var rows = months.Select(m => payslips.TryGetValue(m.Month, out var p) ? new MonthRow(m.Month, p.Gross, p.Net, "payslip") : new MonthRow(m.Month, m.Gross, m.Net, "computed")).ToList();
+        // a person without a profile still sees the months of their payslips
+        if (profile is null) rows.AddRange(payslips.Values.OrderBy(p => p.Month).Select(p => new MonthRow(p.Month, p.Gross, p.Net, "payslip")));
+        return rows;
     }
 }
 
