@@ -27,7 +27,8 @@ public sealed record IncomeTaxTariff(
 {
     private static readonly ConcurrentDictionary<IncomeTaxTariff, decimal> ClassFiveW1Cache = new();
 
-    /// <summary>§32a EStG: annual income tax on a rounded-down taxable income.</summary>
+    /// <summary>§32a EStG: annual income tax on a rounded-down taxable income; the tax itself is rounded down to the
+    /// full euro too (§32a Abs. 1 Satz 6 EStG, PAP UPTAB).</summary>
     public decimal Tax(decimal taxableIncome)
     {
         var x = Math.Floor(Math.Max(0m, taxableIncome));
@@ -55,7 +56,7 @@ public sealed record IncomeTaxTariff(
             tax = Zone5Rate * x - Zone5Subtrahend;
         }
 
-        return Math.Round(Math.Max(0m, tax), 2, MidpointRounding.AwayFromZero);
+        return Math.Floor(Math.Max(0m, tax));
     }
 
     /// <summary>

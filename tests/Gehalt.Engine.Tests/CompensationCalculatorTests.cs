@@ -7,15 +7,16 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void IncomeTax2026_UsesTaxFreeAllowance()
     {
-        Assert.Equal(0m, GermanCompensationCalculator.IncomeTaxCurrentYear(12_348m));
-        Assert.True(GermanCompensationCalculator.IncomeTaxCurrentYear(12_349m) > 0m);
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_348m, 2026));
+        Assert.True(GermanCompensationCalculator.IncomeTax(12_349m, 2026) > 0m);
     }
 
     [Fact]
     public void IncomeTax2026_Uses42PercentZoneFormula()
     {
-        var tax = GermanCompensationCalculator.IncomeTaxCurrentYear(100_000m);
-        Assert.Equal(30_864.37m, tax);
+        // 0,42 × 100.000 − 11.135,63 = 30.864,37 -> rounded down to the full euro (§32a Abs. 1 Satz 6 EStG).
+        var tax = GermanCompensationCalculator.IncomeTax(100_000m, 2026);
+        Assert.Equal(30_864m, tax);
     }
 
     [Fact]
@@ -29,10 +30,11 @@ public sealed class CompensationCalculatorTests
             HealthInsuranceAdditionalRatePercent = 2.5m
         };
 
-        var tax = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, profile);
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile with { TaxYear = 2026 });
 
         // BMF PAP 2026 reference: RE4=500000 cents/month, STKL=1, KVZ=2.50, PVZ=1
-        // => Lohnsteuer 785.83 EUR/month. The annualized planning path rounds to 785.84 EUR/month.
+        // => Lohnsteuer 785.83 EUR/month; the annual tax is rounded down to the full euro: 9.430 EUR = 785.83 /12.
+        Assert.Equal(9_430m, tax.EstimatedIncomeTaxAnnual);
         Assert.InRange(tax.EstimatedIncomeTaxAnnual / 12m, 785.83m, 785.84m);
     }
 
@@ -538,11 +540,11 @@ public sealed class CompensationCalculatorTests
     [Theory]
     // §32a EStG proportional ("42 %") zone: 0,42 × 60.000 − Subtrahend of the respective year. These are the
     // statutory amounts an official Einkommensteuer table shows for a taxable income of 60.000 €.
-    [InlineData(2018, 16_578.25)]
-    [InlineData(2019, 16_419.10)]
-    [InlineData(2020, 16_236.26)]
-    [InlineData(2021, 16_063.37)]
-    [InlineData(2022, 15_863.55)]
+    [InlineData(2018, 16_578)]
+    [InlineData(2019, 16_419)]
+    [InlineData(2020, 16_236)]
+    [InlineData(2021, 16_063)]
+    [InlineData(2022, 15_863)]
     public void IncomeTax_MatchesTheStatutoryTariffOfTheYear(int year, double expected)
     {
         Assert.Equal((decimal)expected, GermanCompensationCalculator.IncomeTax(60_000m, year));
@@ -573,10 +575,11 @@ public sealed class CompensationCalculatorTests
         {
             var t = TaxYearTable.Get(year).IncomeTax;
 
-            Assert.InRange(Math.Abs(t.Tax(t.Zone2Upper) - t.Zone3Base), 0m, 0.20m);
+            // the tariff rounds down to the full euro, so a boundary can differ from the unrounded constant by < 1 EUR
+            Assert.InRange(Math.Abs(t.Tax(t.Zone2Upper) - t.Zone3Base), 0m, 1.20m);
             Assert.InRange(
                 Math.Abs(t.Tax(t.Zone3Upper) - (t.Zone4Rate * t.Zone3Upper - t.Zone4Subtrahend)),
-                0m, 2m);
+                0m, 3m);
             Assert.InRange(
                 Math.Abs((t.Zone4Rate * t.Zone4Upper - t.Zone4Subtrahend)
                     - (t.Zone5Rate * t.Zone4Upper - t.Zone5Subtrahend)),
@@ -1042,6 +1045,17 @@ public sealed class CompensationCalculatorTests
         Assert.Equal(73_319m, tax.EstimatedTaxableIncomeAnnual);
         Assert.InRange(tax.EstimatedIncomeTaxAnnual, 19_882m, 19_882.06m);
         Assert.Equal(0m, tax.EstimatedSolidaritySurchargeAnnual);
+    }
+
+    // Finding 4. §32a Abs. 1 Satz 6 EStG: "Der sich ergebende Steuerbetrag ist auf den nächsten vollen Euro-Betrag
+    // abzurunden." 2026, 40.000: z = 2,2201, (173,10 z + 2.397) z + 1.034,87 = 7.209,63 -> 7.209.
+    // Fails without the fix: the tariff rounded to cents and returned 7.209,63 and 30.864,37.
+    [Theory]
+    [InlineData(40_000, 7_209)]
+    [InlineData(100_000, 30_864)]
+    public void IncomeTax_IsRoundedDownToTheFullEuro(int income, int expected)
+    {
+        Assert.Equal((decimal)expected, GermanCompensationCalculator.IncomeTax(income, 2026));
     }
 
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
