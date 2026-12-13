@@ -35,7 +35,7 @@ public class SalaryIsolationTests(SalaryApp app) : IClassFixture<SalaryApp>
         var before = await SnapshotAsync(anna.Id);
 
         // reading: nothing of hers
-        Assert.Equal(JsonValueKind.Null, (await ben.OkAsync("GET", "/api/salary/profile")).GetProperty("profile").ValueKind);
+        Assert.False((await ben.OkAsync("GET", "/api/salary/profile")).TryGetProperty("profile", out _));        // the door writes no null
         Assert.Equal(0, (await ben.OkAsync("GET", "/api/salary/history")).GetArrayLength());
         Assert.Equal(0, (await ben.OkAsync("GET", "/api/salary/timeline?from=2020-01-01&to=2026-06-01")).GetProperty("points").GetArrayLength());
         Assert.Equal(0, (await ben.OkAsync("GET", "/api/salary/months?year=2026")).GetArrayLength());

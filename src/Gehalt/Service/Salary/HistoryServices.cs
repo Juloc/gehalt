@@ -46,7 +46,7 @@ public sealed class AddHistoryEvent(AppAudit audit) : Service<NewHistoryEvent, G
 /// <summary>Changes an event of the person: only what was changed is merged into its own patch, so later events keep theirs. An id of somebody else's is "not found" and changes nothing.</summary>
 [ServiceEndpoint("PUT", "/api/salary/history/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class UpdateHistoryEvent(AppAudit audit) : Service<HistoryEventChange, None>
+public sealed class UpdateHistoryEvent(AppAudit audit, TimeProvider time) : Service<HistoryEventChange, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -64,7 +64,7 @@ public sealed class UpdateHistoryEvent(AppAudit audit) : Service<HistoryEventCha
             update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8,
                 sort_order = coalesce((select max(h.sort_order) + 1 from history_events h where h.user_id = $2 and h.effective_date = $3 and h.id <> $1), 1)
             where id = $1 and user_id = $2
-            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions), DateTimeOffset.UtcNow);
+            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions), time.GetUtcNow());
         if (changed != 1) return Error.NotFound();
         await audit.AddAsync(c.Tx, c.UserId, "history.updated", c.In.Id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
         return new None();
@@ -74,7 +74,7 @@ public sealed class UpdateHistoryEvent(AppAudit audit) : Service<HistoryEventCha
 /// <summary>Deletes an event. When it was the first, the next one gets the full patch and becomes the baseline (as FullWorth does), in the same transaction. Dangerous, so it is never freed.</summary>
 [ServiceEndpoint("DELETE", "/api/salary/history/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class DeleteHistoryEvent(AppAudit audit) : Service<HistoryEventRef, None>
+public sealed class DeleteHistoryEvent(AppAudit audit, TimeProvider time) : Service<HistoryEventRef, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write") { Danger = Danger.Dangerous };
 
@@ -84,7 +84,7 @@ public sealed class DeleteHistoryEvent(AppAudit audit) : Service<HistoryEventRef
         var promotion = ProfileHistory.PromotionOnDelete(rows, c.UserId, c.In.Id);
         if (await c.Tx.ExecAsync("delete from history_events where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
         if (promotion is not null)
-            await c.Tx.ExecAsync("update history_events set patch = $3::jsonb, updated_at = $4 where id = $1 and user_id = $2", c.Ct, promotion.Id, c.UserId, promotion.PatchJson, DateTimeOffset.UtcNow);
+            await c.Tx.ExecAsync("update history_events set patch = $3::jsonb, updated_at = $4 where id = $1 and user_id = $2", c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
         await audit.AddAsync(c.Tx, c.UserId, "history.deleted", c.In.Id, null, c.Ct);
         return new None();
     }
