@@ -47,7 +47,7 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         Assert.Equal("profile.invalid", code);
         Assert.True(fields.TryGetProperty("annualGross", out _));
         Assert.Equal(0, await AuditCountAsync(p.Id));
-        Assert.Equal(JsonValueKind.Null, (await p.OkAsync("GET", "/api/salary/profile")).GetProperty("profile").ValueKind);        // nothing was stored
+        Assert.False((await p.OkAsync("GET", "/api/salary/profile")).TryGetProperty("profile", out _));        // nothing was stored (the door writes no null)
         Assert.Equal("profile.invalid", (await p.FailAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile with { TaxClass = 9 }) })).Code);
         Assert.Equal("history.profile_invalid", (await p.FailAsync("POST", "/api/salary/history", new { effectiveDate = "2026-01-01", eventType = "salary", title = "x", profile = SalaryApp.Json(Profile with { AnnualGross = -5m }) })).Code);
         Assert.Equal("invalid", (await p.FailAsync("POST", "/api/salary/history", new { effectiveDate = "2026-01-01", eventType = "nonsense", title = "", profile = SalaryApp.Json(Profile) })).Code);

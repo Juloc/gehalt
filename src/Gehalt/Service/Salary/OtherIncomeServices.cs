@@ -50,7 +50,7 @@ public sealed class AddOtherIncome(AppAudit audit) : Service<NewOtherIncome, Gui
 /// <summary>Changes one other income of the person; the id of somebody else's is "not found" and changes nothing.</summary>
 [ServiceEndpoint("PUT", "/api/salary/other-income/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class UpdateOtherIncome(AppAudit audit) : Service<OtherIncomeChange, None>
+public sealed class UpdateOtherIncome(AppAudit audit, TimeProvider time) : Service<OtherIncomeChange, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -62,7 +62,7 @@ public sealed class UpdateOtherIncome(AppAudit audit) : Service<OtherIncomeChang
         var changed = await c.Tx.ExecAsync("""
             update other_income set income_type = $3, label = $4, monthly_amount = $5, valid_from = $6, valid_to = $7, counts_toward_personal_income = $8, note = $9, updated_at = $10
             where id = $1 and user_id = $2
-            """, c.Ct, c.In.Id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note, DateTimeOffset.UtcNow);
+            """, c.Ct, c.In.Id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note, time.GetUtcNow());
         if (changed != 1) return Error.NotFound();
         await audit.AddAsync(c.Tx, c.UserId, "other_income.updated", c.In.Id, new Dictionary<string, string> { ["incomeType"] = type }, c.Ct);
         return new None();
