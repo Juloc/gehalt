@@ -7,14 +7,14 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void IncomeTax2026_UsesTaxFreeAllowance()
     {
-        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax2026(12_348m));
-        Assert.True(GermanCompensationCalculator.IncomeTax2026(12_349m) > 0m);
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTaxCurrentYear(12_348m));
+        Assert.True(GermanCompensationCalculator.IncomeTaxCurrentYear(12_349m) > 0m);
     }
 
     [Fact]
     public void IncomeTax2026_Uses42PercentZoneFormula()
     {
-        var tax = GermanCompensationCalculator.IncomeTax2026(100_000m);
+        var tax = GermanCompensationCalculator.IncomeTaxCurrentYear(100_000m);
         Assert.Equal(30_864.37m, tax);
     }
 
@@ -29,7 +29,7 @@ public sealed class CompensationCalculatorTests
             HealthInsuranceAdditionalRatePercent = 2.5m
         };
 
-        var tax = GermanCompensationCalculator.WageTax2026(60_000m, profile);
+        var tax = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, profile);
 
         // BMF PAP 2026 reference: RE4=500000 cents/month, STKL=1, KVZ=2.50, PVZ=1
         // => Lohnsteuer 785.83 EUR/month. The annualized planning path rounds to 785.84 EUR/month.
@@ -50,12 +50,12 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void TaxClass4Factor_ReducesClass4WageTax()
     {
-        var normal = GermanCompensationCalculator.WageTax2026(60_000m, BasicProfile(60_000m) with
+        var normal = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, BasicProfile(60_000m) with
         {
             TaxClass = 4,
             TaxClass4Factor = 1m
         });
-        var factored = GermanCompensationCalculator.WageTax2026(60_000m, BasicProfile(60_000m) with
+        var factored = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, BasicProfile(60_000m) with
         {
             TaxClass = 4,
             TaxClass4Factor = 0.8m
@@ -160,8 +160,8 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void AnnualTaxAllowance_ReducesEstimatedWageTax()
     {
-        var normal = GermanCompensationCalculator.WageTax2026(60_000m, BasicProfile(60_000m));
-        var withAllowance = GermanCompensationCalculator.WageTax2026(60_000m, BasicProfile(60_000m) with { AnnualTaxAllowance = 2_000m });
+        var normal = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, BasicProfile(60_000m));
+        var withAllowance = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, BasicProfile(60_000m) with { AnnualTaxAllowance = 2_000m });
 
         Assert.True(withAllowance.EstimatedIncomeTaxAnnual < normal.EstimatedIncomeTaxAnnual);
     }
@@ -201,10 +201,10 @@ public sealed class CompensationCalculatorTests
     }
 
     [Fact]
-    public void BavLimits_AreDerivedFrom2026PensionCeiling()
+    public void BavLimits_AreDerivedFromCurrentPensionCeiling()
     {
-        Assert.Equal(8_112m, GermanCompensationCalculator.BavTaxFreeLimit2026);
-        Assert.Equal(4_056m, GermanCompensationCalculator.BavSocialFreeLimit2026);
+        Assert.Equal(8_496m, GermanCompensationCalculator.BavTaxFreeLimit);
+        Assert.Equal(4_248m, GermanCompensationCalculator.BavSocialFreeLimit);
     }
 
     [Fact]
@@ -471,14 +471,56 @@ public sealed class CompensationCalculatorTests
     }
 
     [Fact]
+    public void TaxYear2027_RowHasTheSvRechGrV2027Values()
+    {
+        var row = TaxYearTable.Get(2027);
+
+        Assert.Equal(76_500m, row.HealthCareCeilingAnnual);
+        Assert.Equal(106_200m, row.PensionCeilingAnnualWest);
+        Assert.Equal(106_200m, row.PensionCeilingAnnualEast);
+        Assert.Equal(53_452m, row.AverageEarningsAnnual);
+        Assert.Equal(0.029m, row.AverageHealthAdditionalRate);
+    }
+
+    [Fact]
+    public void TaxYear2025_AverageEarningsAreTheFinalValue()
+    {
+        Assert.Equal(49_147m, TaxYearTable.Get(2025).AverageEarningsAnnual);
+    }
+
+    [Theory]
+    [InlineData(12_348)]
+    [InlineData(30_000)]
+    [InlineData(60_000)]
+    [InlineData(100_000)]
+    [InlineData(300_000)]
+    public void IncomeTax2027_EqualsIncomeTax2026_BecauseTheTariffIsDeliberatelyUnchanged(int income)
+    {
+        Assert.Equal(
+            GermanCompensationCalculator.IncomeTax(income, 2026),
+            GermanCompensationCalculator.IncomeTax(income, 2027));
+    }
+
+    [Fact]
+    public void HighEarner2027_PaysMoreHealthAndPensionThan2026_BecauseTheCeilingsRose()
+    {
+        var p = BasicProfile(108_000m);
+        var y26 = GermanCompensationCalculator.Calculate(p with { TaxYear = 2026 });
+        var y27 = GermanCompensationCalculator.Calculate(p with { TaxYear = 2027 });
+
+        Assert.True(y27.SocialInsurance.PensionAnnual > y26.SocialInsurance.PensionAnnual);
+        Assert.True(y27.SocialInsurance.HealthAnnual > y26.SocialInsurance.HealthAnnual);
+    }
+
+    [Fact]
     public void CurrentYearConstants_StayInSyncWithTheTaxYearTable()
     {
         var current = TaxYearTable.Get(GermanCompensationCalculator.CurrentTaxYear);
 
-        Assert.Equal(GermanCompensationCalculator.HealthCareContributionCeiling2026, current.HealthCareCeilingAnnual);
-        Assert.Equal(GermanCompensationCalculator.PensionUnemploymentContributionCeiling2026, current.PensionCeilingAnnualWest);
-        Assert.Equal(GermanCompensationCalculator.BavTaxFreeLimit2026, current.BavTaxFreeLimit);
-        Assert.Equal(GermanCompensationCalculator.BavSocialFreeLimit2026, current.BavSocialFreeLimit);
+        Assert.Equal(GermanCompensationCalculator.HealthCareContributionCeiling, current.HealthCareCeilingAnnual);
+        Assert.Equal(GermanCompensationCalculator.PensionUnemploymentContributionCeiling, current.PensionCeilingAnnualWest);
+        Assert.Equal(GermanCompensationCalculator.BavTaxFreeLimit, current.BavTaxFreeLimit);
+        Assert.Equal(GermanCompensationCalculator.BavSocialFreeLimit, current.BavSocialFreeLimit);
     }
 
     [Fact]
@@ -597,8 +639,8 @@ public sealed class CompensationCalculatorTests
         // §3 Nr. 63 EStG (8 %) and §1 SvEV (4 %) of the west pension ceiling: 80.400 € in 2019, 101.400 € in 2026.
         Assert.Equal(6_432m, TaxYearTable.Get(2019).BavTaxFreeLimit);
         Assert.Equal(3_216m, TaxYearTable.Get(2019).BavSocialFreeLimit);
-        Assert.Equal(8_112m, TaxYearTable.Get(2026).BavTaxFreeLimit);
-        Assert.Equal(4_056m, TaxYearTable.Get(2026).BavSocialFreeLimit);
+        Assert.Equal(8_496m, TaxYearTable.Get(2026).BavTaxFreeLimit);
+        Assert.Equal(4_248m, TaxYearTable.Get(2026).BavSocialFreeLimit);
 
         var bav = new OccupationalPensionInput(EmployeeContributionMonthly: 700m);
         var in2019 = GermanCompensationCalculator.Calculate(
@@ -607,7 +649,7 @@ public sealed class CompensationCalculatorTests
             BasicProfile(80_000m) with { TaxYear = 2026, OccupationalPension = bav });
 
         Assert.Equal(6_432m, in2019.OccupationalPension.TaxExemptEmployeeContributionAnnual);
-        Assert.Equal(8_112m, in2026.OccupationalPension.TaxExemptEmployeeContributionAnnual);
+        Assert.Equal(8_496m, in2026.OccupationalPension.TaxExemptEmployeeContributionAnnual);
     }
 
     [Fact]

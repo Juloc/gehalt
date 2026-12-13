@@ -181,7 +181,7 @@ public sealed record TaxYearParameters(
 /// childless surcharge and the Saxony split).</item>
 /// <item>Vorsorgepauschale phase-in: §39b Abs. 2 Satz 5 Nr. 3 EStG with §10 Abs. 3 EStG — 72 % in 2018 rising by
 /// 4 points a year, accelerated to the full 100 % from 2023 by the Jahressteuergesetz 2022.</item>
-/// <item>Rentenpunkte: Durchschnittsentgelt per Anlage 1 SGB VI (final for 2018–2024, "vorläufig" for 2025/2026,
+/// <item>Rentenpunkte: Durchschnittsentgelt per Anlage 1 SGB VI (final for 2018–2025, "vorläufig" for 2026/2027,
 /// as published on gesetze-im-internet.de); aktueller Rentenwert (unified Ost/West since 1.7.2023) at the value
 /// in force on 31 December of each year, per the annual DRV Rentenanpassung.</item>
 /// </list>
@@ -328,7 +328,7 @@ public static class TaxYearTable
                 unemployment: 0.026m, care: 0.036m, childless: 0.006m, childDiscount: 0.0025m,
                 healthCeiling: 66_150m, pensionWest: 96_600m, pensionEast: 96_600m,
                 provisionPhaseIn: 1.00m,
-                averageEarnings: 50493m, currentPensionValue: 40.79m,
+                averageEarnings: 49147m, currentPensionValue: 40.79m,
                 source: "§32a EStG 2025 (Steuerfortentwicklungsgesetz); SVRechGrV 2025 — first year with a "
                     + "unified east/west pension ceiling; PV 3,60 %; Ø Zusatzbeitrag 2,5 %"),
 
@@ -342,7 +342,21 @@ public static class TaxYearTable
                 healthCeiling: 69_750m, pensionWest: 101_400m, pensionEast: 101_400m,
                 provisionPhaseIn: 1.00m,
                 averageEarnings: 51944m, currentPensionValue: 42.52m,
-                source: "§32a EStG 2026 / BMF PAP 2026; SVRechGrV 2026; Ø Zusatzbeitrag 2,9 %")
+                source: "§32a EStG 2026 / BMF PAP 2026; SVRechGrV 2026; Ø Zusatzbeitrag 2,9 %"),
+
+            Year(2027,
+                new IncomeTaxTariff(12_348m, 17_799m, 914.51m, 1_400m, 69_878m, 173.10m, 2_397m, 1_034.87m,
+                    277_825m, 0.42m, 11_135.63m, 0.45m, 19_470.38m),
+                soliLimit: 20_350m, soliGlide: 0.119m,
+                employeeLumpSum: 1_230m, singleParent: 4_260m, childAllowance: 9_756m,
+                averageAdditional: 0.029m, additionalEmployeeShare: 0.5m,
+                unemployment: 0.026m, care: 0.036m, childless: 0.006m, childDiscount: 0.0025m,
+                healthCeiling: 76_500m, pensionWest: 106_200m, pensionEast: 106_200m,
+                provisionPhaseIn: 1.00m,
+                averageEarnings: 53_452m, currentPensionValue: 42.52m,
+                source: "SVRechGrV 2027 (BR-Drs. 576/26); Ø Zusatzbeitrag 2,9 %; tariff, allowances and PV "
+                    + "childless surcharge still 2026 law until the Einkommensteuerreformgesetz 2027 and the "
+                    + "PNOG are promulgated (BMF 4 Dec 2026: PAP 2026 continues)")
         };
 
         return years.ToDictionary(y => y.Year);
