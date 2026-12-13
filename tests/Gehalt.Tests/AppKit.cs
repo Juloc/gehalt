@@ -107,7 +107,8 @@ internal sealed class AppKit : IAsyncDisposable
     {
         await using var cmd = _data.CreateCommand(sql);
         foreach (var arg in args) cmd.Parameters.Add(new NpgsqlParameter { Value = arg });
-        return Convert.ToString(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+        var value = await cmd.ExecuteScalarAsync();
+        return value is null or DBNull ? null : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public HttpRequestMessage Get(string url, string token)
