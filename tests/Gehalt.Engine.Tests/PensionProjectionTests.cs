@@ -479,6 +479,34 @@ public sealed class PensionVariantsTests
         Assert.Equal(Cents(calculator.Project(calculator.Project(10_000m, 0m, 6, 5m, 1m), 0m, 348, 5m, 0m)), row.ProjectedCapital);
     }
 
+    /// <summary>
+    /// Finding 1. Left pays 100 a month to retirement (354 payments), right pays 100 a month until 2028-12-13
+    /// (24 payments); both start with 10 000 and carry cost 0.5 %, same horizon 354 months. Starting capital,
+    /// first-month contribution, horizon and costs are equal, but the plans differ from month 24 on (100
+    /// against 0), so the sides are not the same money: the expected cause is different_assumptions and no
+    /// exception. Without the fix the guard compared only the first month's 100, saw "same money", found a
+    /// capital difference of tens of thousands and threw InvalidOperationException.
+    /// </summary>
+    [Fact]
+    public void Contribution_plans_that_differ_later_are_different_assumptions_and_do_not_throw()
+    {
+        var open = Contract("Offen", out var openId);
+        var limited = Contract("Befristet", out var limitedId);
+        var facts = Facts(
+            [open, limited],
+            [Snapshot(openId, 10_000m), Snapshot(limitedId, 10_000m)],
+            [Contribution(openId, 100m), Contribution(limitedId, 100m, until: new DateOnly(2028, 12, 13))],
+            [Cost("administration_on_capital", 0.5m, id: openId), Cost("administration_on_capital", 0.5m, id: limitedId)]);
+
+        var comparison = PensionVariants.Compare(facts,
+            new BavProjectionRequest(ContractIds: [openId]),
+            new BavProjectionRequest(ContractIds: [limitedId]), Today).Comparison!;
+
+        Assert.False(comparison.SameMoneySameAssumptions);
+        Assert.Equal([BavDeltaCause.DifferentAssumptions], comparison.Cause);
+        Assert.True(comparison.CapitalDelta < 0m);
+    }
+
     // ---- helpers ----
 
     private static BavProjectionOutcome Project(BavFacts facts, BavProjectionRequest? request = null) =>
