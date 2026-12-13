@@ -1070,6 +1070,43 @@ public sealed class CompensationCalculatorTests
         Assert.Equal(one.EstimatedTaxableIncomeAnnual, three.EstimatedTaxableIncomeAnnual);
     }
 
+    // Finding 3. §51a Abs. 2a EStG / PAP MZTABFB: class IV takes half of the 2026 allowance (9.756 / 2 = 4.878) per
+    // child unit, classes V and VI none. 2026, NW (9 %), class IV, units 1,0: church tax = 9 % x tax(taxable - 4.878);
+    // for taxable income 60.000 that is 9 % x tax(55.122) = 9 % x 12.392 = 1.115,28 (the church base is the tax after the allowance).
+    // Fails without the fix: the full 9.756 was deducted (tax(50.244) = 10.634), church tax 957,06 for 60.000.
+    [Fact]
+    public void ChildAllowanceUnits_ClassIv_DeductsHalfTheAllowanceForChurchTax()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxClass = 4, StateCode = "NW", ChurchTax = true, ChildAllowanceUnits = 1.0m, TaxYear = 2026
+        };
+
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile);
+
+        var expected = Math.Round(
+            0.09m * GermanCompensationCalculator.IncomeTax(tax.EstimatedTaxableIncomeAnnual - 4_878m, 2026),
+            2, MidpointRounding.AwayFromZero);
+        Assert.Equal(expected, tax.EstimatedChurchTaxAnnual);
+    }
+
+    // Finding 3, class V: no child allowance at all, so the church tax is 9 % of the wage tax itself.
+    // Fails without the fix: units 1,0 deducted 9.756 from the base of the church tax.
+    [Fact]
+    public void ChildAllowanceUnits_ClassV_DeductsNothing()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxClass = 5, StateCode = "NW", ChurchTax = true, ChildAllowanceUnits = 1.0m, TaxYear = 2026
+        };
+
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile);
+
+        Assert.Equal(
+            Math.Round(0.09m * tax.EstimatedIncomeTaxAnnual, 2, MidpointRounding.AwayFromZero),
+            tax.EstimatedChurchTaxAnnual);
+    }
+
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",
         AnnualGross: annualGross,

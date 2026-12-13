@@ -195,8 +195,15 @@ public static class GermanCompensationCalculator
         var taxableIncome = Math.Max(0m, gross - employeeLump - specialExpense - singleParent - provisionAllowance - Math.Max(0m, input.AnnualTaxAllowance));
 
         var incomeTax = ApplyTaxClass4Factor(WageTaxForClass(taxableIncome, input.TaxClass, year), input);
+        // §51a Abs. 2a EStG / PAP MZTABFB: per child unit the full Kinderfreibetrag plus BEA in classes I-III, half in
+        // class IV, none in V and VI - the same per-class amount whether the units come from ELStAM or are counted.
         var childAllowance = input.ChildAllowanceUnits is >= 0m
-            ? input.ChildAllowanceUnits.Value * year.ChildAllowanceFull
+            ? input.ChildAllowanceUnits.Value * (input.TaxClass switch
+            {
+                1 or 2 or 3 => year.ChildAllowanceFull,
+                4 => year.ChildAllowanceHalf,
+                _ => 0m
+            })
             : input.TaxClass switch
             {
                 3 => Math.Max(0, input.ChildrenUnder25) * year.ChildAllowanceFull,
