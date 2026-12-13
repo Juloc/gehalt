@@ -29,12 +29,12 @@ Status: **scope agreed, nothing built.** Next: complete the inventory of FullWor
 
 ## Version 1.0
 
-Milestones 1 to 3 may run in parallel, each slice on its own branch (owner, 2026-12-13). Each one ends in something that runs against the test data and can be shown. Order as agreed; details follow after the architecture.
+**1.0 holds milestones 1, 2, 3 and 6; milestones 4 (benchmarks) and 5 (sharing, capabilities to Finanzen) come in 1.1** (owner, 2026-12-13). Milestones 1 to 3 may run in parallel, each slice on its own branch (owner, 2026-12-13). Each one ends in something that runs against the test data and can be shown. Order as agreed; details follow after the architecture.
 
 | # | Milestone | Done when |
 |---|---|---|
 | 1 | **Gross-to-net and salary history** | FullWorth's gross-to-net engine taken over as is, with its tax reference tests. A person's profile; the salary history (dated changes, profile in force per date, salary levels per year, annual gross in parts); the real change against consumer prices (public price series, licence checked). Gross and net per month come out of it. |
-| 2 | **Payslips and contracts, read in** | Upload of PDF or photo, text recognition, AI through JulOS's AI access (no AI bridge of its own), review before saving, the monthly record, the net change explained. Employment contracts with their states and change log; the payslip's gross checked against the contract. **Paperless**: payslips and contracts are found there too and reviewed before saving. Everything also works without AI and without Paperless. |
+| 2 | **Payslips and contracts, read in** | Upload of PDF or photo, text recognition (the base's module; until it exists an uploaded document is typed in at review, no package of our own: owner, 2026-12-13), AI through JulOS's AI access (no AI bridge of its own), review before saving, the monthly record, the net change explained. Employment contracts with their states and change log; the payslip's gross checked against the contract. **Paperless**: payslips and contracts are found there too and reviewed before saving. Everything also works without AI and without Paperless. |
 | 3 | **Occupational pension** | Contracts, contributions, funds and costs; pension statements uploaded, read, reviewed, kept as snapshots, duplicates refused; the projection with its variants (never written back as a value). |
 | 4 | **Salary benchmarks** | Median, P25 and P75 by job, state and experience. **Only after the data's licence is checked**; if it does not allow our use, this milestone goes back to the owner. |
 | 5 | **Sharing and capabilities** | Read-only release to a household member and the household view. The capabilities below are offered and used. |
