@@ -21,7 +21,7 @@ public static class GermanCompensationCalculator
     // The newest seeded row, NOT the year of today: the engine has no clock. A profile without TaxYear takes the
     // newest row (TaxYearTable.Get(null)), which changes when a row is merged, not on 1 January, and reports it as
     // requested, so nothing flags it. Every caller (page, service, JobRadCalculator) must set TaxYear to the year of
-    // today itself and never leave it empty (DECISIONS 21).
+    // today itself and never leave it empty (DECISIONS 29).
     public const int CurrentTaxYear = 2027;
 
     public static CompensationCalculationResult Calculate(CompensationProfileInput input)

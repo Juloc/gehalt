@@ -31,7 +31,7 @@ public sealed record IncomeTaxTariff(
     /// full euro too (§32a Abs. 1 Satz 6 EStG, PAP UPTAB).</summary>
     public decimal Tax(decimal taxableIncome) => Math.Floor(TariffUnrounded(taxableIncome));
 
-    // The tariff before the full-euro floor, at cent precision as before DECISIONS 16. Only the W1 derivation uses
+    // The tariff before the full-euro floor, at cent precision as before DECISIONS 24. Only the W1 derivation uses
     // it: the BMF publishes W1 from the unfloored tariff (14.071 for 2026), so the derivation must not floor.
     private decimal TariffUnrounded(decimal taxableIncome)
     {
@@ -218,7 +218,7 @@ public static class TaxYearTable
     /// Resolves the parameter set for a year. An unset year (and any year after the newest seeded one) uses the
     /// newest seeded year; a year before the first seeded one uses the first seeded year, which is the closest
     /// law we have. Never throws, so an odd snapshot year can never break a calculation.
-    /// A null year is the newest row, which is not necessarily the year of today: callers set the year (DECISIONS 21).
+    /// A null year is the newest row, which is not necessarily the year of today: callers set the year (DECISIONS 29).
     /// </summary>
     public static TaxYearParameters Get(int? year)
     {

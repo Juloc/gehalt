@@ -8,7 +8,7 @@ public sealed class CompensationCalculatorTests
     public void IncomeTax2026_UsesTaxFreeAllowance()
     {
         Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_348m, 2026));
-        // The tax is floored to the full euro (DECISIONS 16): the first euro of tax is reached 11 euros above the
+        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax is reached 11 euros above the
         // allowance (0,0011 · 914,51 = 1,006), 12.358 € still gives 0,99 -> 0.
         Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_358m, 2026));
         Assert.True(GermanCompensationCalculator.IncomeTax(12_359m, 2026) > 0m);
@@ -614,7 +614,7 @@ public sealed class CompensationCalculatorTests
 
     [Theory]
     // Pinned so a historical snapshot can never silently move when a new tax year is seeded.
-    // values after the full-euro floor of §32a (DECISIONS 16); before: 2018 34_802.43, 2019 35_477.03, 2023 37_108.91, 2026 37_798.27
+    // values after the full-euro floor of §32a (DECISIONS 24); before: 2018 34_802.43, 2019 35_477.03, 2023 37_108.91, 2026 37_798.27
     [InlineData(2018, 34_803.33, 12_573.23)]
     [InlineData(2019, 35_477.57, 11_924.74)]
     [InlineData(2023, 37_109.67, 12_614.33)]
