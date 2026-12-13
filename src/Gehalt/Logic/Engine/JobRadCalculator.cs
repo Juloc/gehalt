@@ -11,26 +11,31 @@ public static class JobRadCalculator
 {
     public static JobRadResult Compare(JobRadComparisonRequest request)
     {
+        Validate(request);
         var leasing = request.Leasing;
-        var year = TaxYearTable.Resolve(request.Salary);
+        // Ein Dienstrad-Vergleich meint einen normalen, durchgehend beschäftigten Monat und ein volles Jahr: ein
+        // unterjähriger Beschäftigungszeitraum würde alle Jahresdifferenzen mit dem Anteil der Monate skalieren
+        // und sie dann noch einmal durch 12 teilen. Beide Seiten werden deshalb ohne Beschäftigungszeitraum gerechnet.
+        var salary = request.Salary with { EmploymentStart = null, EmploymentEnd = null };
+        var year = TaxYearTable.Resolve(salary);
+        var withProfile = WithJobRadProfile(salary, leasing);
 
-        var without = GermanCompensationCalculator.Calculate(request.Salary);
-        var withJobRad = GermanCompensationCalculator.Calculate(WithJobRadProfile(request.Salary, leasing));
-        var comparison = GermanCompensationCalculator.Compare(new(Left: request.Salary, Right: WithJobRadProfile(request.Salary, leasing)));
+        var without = GermanCompensationCalculator.Calculate(salary);
+        var withJobRad = GermanCompensationCalculator.Calculate(withProfile);
+        var comparison = GermanCompensationCalculator.Compare(new(Left: salary, Right: withProfile));
 
-        // Netto pro Monat: die Jahresdifferenz auf einen normalen, durchgehend beschäftigten Monat verteilt -
-        // dieselbe 12-Monats-Basis wie "Netto normaler Monat" im übrigen Compensation-Modul, unabhängig von
-        // einem unterjährigen Beschäftigungszeitraum, den ein Dienstrad-Vergleich nicht mitmeint.
+        // Netto pro Monat: die Jahresdifferenz eines vollen Jahres auf zwölf Monate verteilt - dieselbe
+        // 12-Monats-Basis wie "Netto normaler Monat" im übrigen Compensation-Modul.
         var netMonthlyImpact = Round(comparison.CashNetDeltaAnnual / 12m);
 
-        var (totalLeaseCost, cashPurchaseCost, difference) = CostComparison(leasing, request.CashAlternative);
-        var pension = PensionImpact(request.Salary, leasing, year, without, withJobRad);
-        var benefits = SocialBenefitEstimates(request.Salary, without, withJobRad);
+        var (totalLeaseCost, cashPurchaseCost, difference) = CostComparison(leasing, request.CashAlternative, netMonthlyImpact);
+        var pension = PensionImpact(salary, leasing, year, without, withJobRad);
+        var benefits = SocialBenefitEstimates(salary, year, withProfile);
 
-        // Der Arbeitgeber zahlt hier nur seinen SV-Anteil auf das umgewandelte Entgelt und auf den geldwerten
-        // Vorteil - die Leasingrate selbst geht an den Leasinggeber und steht schon oben in "Netto pro Monat"
-        // (über das umgewandelte Gehalt) und in den Gesamtkosten, nicht noch einmal hier.
-        var savings = Round(-comparison.EmployerCostDeltaAnnual / 12m);
+        // Der Arbeitgeber spart nur seinen eigenen SV-Anteil: das Bruttogehalt, das er weniger an den Arbeitnehmer
+        // zahlt, geht als Leasingrate an den Leasinggeber und ist keine Ersparnis (die Leasingrate selbst steht
+        // schon oben in "Netto pro Monat" und in den Gesamtkosten, nicht noch einmal hier).
+        var savings = Round((without.SocialInsurance.EmployerTotalAnnual - withJobRad.SocialInsurance.EmployerTotalAnnual) / 12m);
         var employer = new JobRadEmployerImpact(savings, leasing.EmployerSubsidyMonthly, Round(savings - leasing.EmployerSubsidyMonthly));
 
         return new JobRadResult(
@@ -45,6 +50,23 @@ public static class JobRadCalculator
             without,
             withJobRad,
             without.Assumptions);
+    }
+
+    private static void Validate(JobRadComparisonRequest request)
+    {
+        var l = request.Leasing;
+        var c = request.CashAlternative;
+        if (l.ListPriceGross < 0m) throw new ArgumentOutOfRangeException(nameof(l.ListPriceGross));
+        if (l.MonthlyLeasingRateGross < 0m) throw new ArgumentOutOfRangeException(nameof(l.MonthlyLeasingRateGross));
+        if (l.TermMonths < 1) throw new ArgumentOutOfRangeException(nameof(l.TermMonths));
+        if (l.EmployerSubsidyMonthly < 0m) throw new ArgumentOutOfRangeException(nameof(l.EmployerSubsidyMonthly));
+        if (l.EmployeeInsuranceServiceMonthly < 0m) throw new ArgumentOutOfRangeException(nameof(l.EmployeeInsuranceServiceMonthly));
+        if (l.TakeoverPricePercentOfList < 0m) throw new ArgumentOutOfRangeException(nameof(l.TakeoverPricePercentOfList));
+        if (l.TakeoverPriceFixed < 0m) throw new ArgumentOutOfRangeException(nameof(l.TakeoverPriceFixed));
+        if (c.ActualPurchasePrice < 0m) throw new ArgumentOutOfRangeException(nameof(c.ActualPurchasePrice));
+        if (c.AnnualInsuranceCost < 0m) throw new ArgumentOutOfRangeException(nameof(c.AnnualInsuranceCost));
+        if (c.AnnualServiceCost < 0m) throw new ArgumentOutOfRangeException(nameof(c.AnnualServiceCost));
+        if (c.FinancingCostTotal < 0m) throw new ArgumentOutOfRangeException(nameof(c.FinancingCostTotal));
     }
 
     /// <summary>
@@ -76,19 +98,15 @@ public static class JobRadCalculator
     }
 
     private static (decimal TotalLeaseCost, decimal CashPurchaseCost, decimal Difference) CostComparison(
-        JobRadLeasingInput leasing, JobRadCashPurchaseInput cash)
+        JobRadLeasingInput leasing, JobRadCashPurchaseInput cash, decimal netMonthlyImpact)
     {
-        // Die Nettobelastung durch die Umwandlung wirkt schon im Netto-pro-Monat oben; hier zählt nur, was
-        // TATSÄCHLICH fließt: die volle Rate über die Laufzeit, gegebenenfalls die Versicherung/Service
-        // obendrauf, minus Arbeitgeberzuschuss, plus der Übernahmepreis am Ende (nur wenn der Anbieter dessen
-        // Versteuerung NICHT übernimmt, kommt der eigene, nicht schon anderswo gezählte Steueranteil dazu -
-        // eine grobe, klar benannte Schätzung mit dem persönlichen Grenzsteuersatz ist hier bewusst nicht
-        // eingerechnet, weil sie den Anbietervergleich mit einer Fußnote verkompliziert, die nichts an der
-        // Kaufentscheidung ändert).
-        var ownRate = Math.Max(0m, leasing.MonthlyLeasingRateGross - leasing.EmployerSubsidyMonthly);
-        var totalLease = ownRate * leasing.TermMonths
-            + leasing.EmployeeInsuranceServiceMonthly * leasing.TermMonths
-            + leasing.TakeoverPrice;
+        // Was das Rad den Arbeitnehmer tatsächlich kostet: der monatliche Netto-Verlust (er enthält schon den
+        // Steuer- und SV-Vorteil der Umwandlung, den Arbeitgeberzuschuss und eine getrennt bezahlte
+        // Versicherung/Service; bei Gehaltsextra zahlt der Arbeitgeber die Rate, es bleibt nur die Versicherung)
+        // über die Laufzeit, plus der Übernahmepreis am Ende. Die Steuer auf den Preisvorteil beim Übernahmepreis
+        // ist bewusst nicht eingerechnet (grobe Schätzung, ändert die Kaufentscheidung nicht). Die Barkauf-Seite
+        // ist, was tatsächlich fließt; Positiv in der Differenz heißt: Leasing ist günstiger.
+        var totalLease = -netMonthlyImpact * leasing.TermMonths + leasing.TakeoverPrice;
 
         var years = leasing.TermMonths / 12m;
         var totalCash = cash.ActualPurchasePrice + cash.FinancingCostTotal
@@ -139,16 +157,23 @@ public static class JobRadCalculator
     /// <summary>
     /// Krankengeld/ALG I/Elterngeld (Issue #179, Abschnitt 4): keine dritte Sozialleistungs-Engine, sondern der
     /// Delta-Ansatz, den das Issue selbst als ausreichend nennt - die Differenz im beitragspflichtigen
-    /// Monatsentgelt mal der jeweiligen Ersatzquote. Jede Zahl ist ausdrücklich eine Schätzung
+    /// Monatsentgelt (Bargehalt plus geldwerte Vorteile, wie in der SV-Bemessung, gekappt an der Grenze der
+    /// jeweiligen Leistung) mal der Ersatzquote. Jede Zahl ist ausdrücklich eine Schätzung
     /// (<see cref="JobRadBenefitEstimate.IsEstimate"/>) und <see cref="JobRadBenefitEstimate.Basis"/> nennt die
     /// verwendete Quote im Klartext, statt eine Genauigkeit zu behaupten, die die tatsächlichen
     /// Bemessungszeiträume, Deckel und Ausnahmen dieser Leistungen nicht hergeben.
     /// </summary>
     private static IReadOnlyList<JobRadBenefitEstimate> SocialBenefitEstimates(
-        CompensationProfileInput salary, CompensationCalculationResult without, CompensationCalculationResult withJobRad)
+        CompensationProfileInput salary, TaxYearParameters year, CompensationProfileInput withJobRad)
     {
-        var monthlyDelta = (without.CashGrossAnnual - withJobRad.CashGrossAnnual) / 12m;
-        if (monthlyDelta <= 0m) return [];
+        // Krankengeld wird an der KV-Grenze berechnet, ALG I und Elterngeld an der RV-Grenze.
+        var healthCeiling = year.HealthCareCeilingAnnual / 12m;
+        var pensionCeiling = year.PensionCeilingAnnual(salary.StateCode) / 12m;
+        var payWithout = ContributoryMonthlyPay(salary);
+        var payWith = ContributoryMonthlyPay(withJobRad);
+        var healthDelta = Math.Max(0m, Math.Min(payWithout, healthCeiling) - Math.Min(payWith, healthCeiling));
+        var pensionDelta = Math.Max(0m, Math.Min(payWithout, pensionCeiling) - Math.Min(payWith, pensionCeiling));
+        if (healthDelta <= 0m && pensionDelta <= 0m) return [];
 
         // § 149 SGB III: 67 % statt 60 %, wenn mindestens ein Kind im Sinne des Leistungsentgelts zu
         // berücksichtigen ist - hier über die ohnehin im Profil gepflegte Kinderzahl angenähert.
@@ -158,20 +183,29 @@ public static class JobRadCalculator
         [
             new JobRadBenefitEstimate(
                 "Krankengeld",
-                Round(-monthlyDelta * 0.70m),
+                Round(-healthDelta * 0.70m),
                 true,
                 "70 % des Bruttoentgeltausfalls (§ 47 SGB V) - der eigene 90-%-Nettodeckel bleibt unberücksichtigt"),
             new JobRadBenefitEstimate(
                 "Arbeitslosengeld I",
-                Round(-monthlyDelta * algRate),
+                Round(-pensionDelta * algRate),
                 true,
                 $"{algRate * 100m:0} % des pauschalierten Nettoentgeltausfalls (§ 149 SGB III), ohne die tatsächliche Leistungsgruppe"),
             new JobRadBenefitEstimate(
                 "Elterngeld",
-                Round(-monthlyDelta * 0.65m),
+                Round(-pensionDelta * 0.65m),
                 true,
                 "65 % des Nettoentgeltausfalls (§ 2 BEEG) - nur relevant, wenn die Umwandlung in den Bemessungszeitraum fällt")
         ];
+    }
+
+    /// <summary>Beitragspflichtiges Monatsentgelt: Bargehalt, Bonus, Dienstwagen-Vorteil und die anderen geldwerten Vorteile.</summary>
+    private static decimal ContributoryMonthlyPay(CompensationProfileInput profile)
+    {
+        var cash = Math.Max(0m, profile.AnnualGross + profile.AnnualBonus);
+        var car = GermanCompensationCalculator.CompanyCarTaxableBenefitAnnual(profile.CompanyCar ?? new CompanyCarInput());
+        var benefits = (profile.Benefits ?? []).Sum(b => Math.Max(0m, b.TaxableBenefitMonthly) * 12m);
+        return (cash + car + benefits) / 12m;
     }
 
     private static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);

@@ -10,21 +10,57 @@ namespace Gehalt.Engine.Tests;
 public sealed partial class EngineIsolationTests
 {
     [Fact]
-    public void EveryEngineFileUsesOnlySystemNamespaces()
+    public void EveryEngineFileUsesOnlySystemNamespaces_AndNamesNoIoOrClock()
     {
         var files = Directory.GetFiles(EngineFolder(), "*.cs", SearchOption.AllDirectories);
         Assert.NotEmpty(files);
         foreach (var file in files)
+            Assert.Empty(Violations(File.ReadAllText(file)).Select(v => $"{Path.GetFileName(file)}: {v}"));
+    }
+
+    [Theory]
+    [InlineData("using X = Npgsql.NpgsqlConnection;")]
+    [InlineData("using Npgsql;")]
+    [InlineData("global using static Base.Data.Sql;")]
+    [InlineData("using Gehalt.Data;")]
+    [InlineData("var c = new Npgsql.NpgsqlConnection();")]
+    [InlineData("var t = DateTime.UtcNow;")]
+    [InlineData("var t = DateTimeOffset.Now;")]
+    [InlineData("var t = DateTime.Today;")]
+    [InlineData("var t = System.IO.File.ReadAllText(p);")]
+    [InlineData("var c = new System.Net.Http.HttpClient();")]
+    [InlineData("var b = Base.Sql.Quote(x);")]
+    [InlineData("var o = new Microsoft.Extensions.Options.Options();")]
+    public void TheGuardRejects(string line) => Assert.NotEmpty(Violations(line));
+
+    [Theory]
+    [InlineData("using System.Text.Json;")]
+    [InlineData("using Json = System.Text.Json.JsonSerializer;")]
+    [InlineData("var d = DateTime.DaysInMonth(2026, 2);")]
+    [InlineData("var x = year.PensionBase.Value;")]
+    [InlineData("// DateTime.UtcNow would be a clock in the engine")]
+    public void TheGuardAccepts(string line) => Assert.Empty(Violations(line));
+
+    // What in a file's text breaks "System namespaces only, no I/O, no clock": every using (also the alias form,
+    // judged by its right side), and any forbidden name written out in full. Comment lines are not code.
+    private static List<string> Violations(string text)
+    {
+        var found = new List<string>();
+        foreach (var line in text.Split('\n'))
         {
-            foreach (var line in File.ReadAllLines(file))
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal)) continue;
+            var match = UsingLine().Match(line);
+            if (match.Success)
             {
-                var match = UsingLine().Match(line);
-                if (!match.Success) continue;
                 var name = match.Groups[1].Value;
-                Assert.True(name == "System" || name.StartsWith("System.", StringComparison.Ordinal),
-                    $"{Path.GetFileName(file)}: '{line.Trim()}' - the engine may use System namespaces only (no Base., Npgsql, Microsoft., other Gehalt.)");
+                if (name != "System" && !name.StartsWith("System.", StringComparison.Ordinal))
+                    found.Add($"'{trimmed}' - the engine may use System namespaces only (no Base., Npgsql, Microsoft., other Gehalt.)");
             }
+            if (ForbiddenName().IsMatch(line))
+                found.Add($"'{trimmed}' - the engine does no I/O, no database and reads no clock");
         }
+        return found;
     }
 
     [Fact]
@@ -58,7 +94,11 @@ public sealed partial class EngineIsolationTests
         return dir!.FullName;
     }
 
-    // "using X.Y;" and "global using X.Y;" (not "using var" or "using (")
-    [GeneratedRegex(@"^\s*(?:global\s+)?using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;")]
+    // "using X.Y;", "global using static X.Y;" and the alias form "using A = X.Y;" (not "using var" or "using (")
+    [GeneratedRegex(@"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?([A-Za-z_][\w.]*)\s*;")]
     private static partial Regex UsingLine();
+
+    // Names that are never written in the engine, also not in full (no database, no files, no network, no clock).
+    [GeneratedRegex(@"(?<![\w.])(?:Microsoft\.|Base\.)|Npgsql|System\.IO|System\.Net|DateTime(?:Offset)?\.(?:Now|UtcNow|Today)")]
+    private static partial Regex ForbiddenName();
 }
