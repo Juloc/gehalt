@@ -660,8 +660,9 @@ public sealed class PensionVariantsTests
     /// right 0.80 x 4.2175 / 10 000 x 30 = 0.0101 (0.01); delta 0.01, inside the rounding tolerance, so no
     /// guarantee cause. The funds differ (A and C hold different ISINs), so the last resort names the concept.
     /// </summary>
+    // Known limit, not wanted behaviour: see docs/reviews/2026-12-13-pension-projection.md finding 6.
     [Fact]
-    public void A_cent_of_annuity_difference_with_different_funds_is_named_investment_concept()
+    public void A_cent_of_annuity_difference_with_different_funds_is_named_investment_concept_known_limit()
     {
         var a = Contract("FON-A", out var aId, factor: 30m);
         var b = Contract("FON-B", out var bId);
