@@ -41,8 +41,8 @@ public static class GehaltHost
         Roles =
         [
             new(Roles.Admin, new Localized("Administrator", "Administration")),
-            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write"]),
-            new("viewer", new Localized("Viewer", "Leser"), ["items.read"]),
+            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write", "salary.read", "salary.write"]),
+            new("viewer", new Localized("Viewer", "Leser"), ["items.read", "salary.read"]),
         ],
     };
 
