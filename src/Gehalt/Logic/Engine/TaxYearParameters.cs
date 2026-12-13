@@ -29,7 +29,11 @@ public sealed record IncomeTaxTariff(
 
     /// <summary>§32a EStG: annual income tax on a rounded-down taxable income; the tax itself is rounded down to the
     /// full euro too (§32a Abs. 1 Satz 6 EStG, PAP UPTAB).</summary>
-    public decimal Tax(decimal taxableIncome)
+    public decimal Tax(decimal taxableIncome) => Math.Floor(TariffUnrounded(taxableIncome));
+
+    // The tariff before the full-euro floor, at cent precision as before DECISIONS 16. Only the W1 derivation uses
+    // it: the BMF publishes W1 from the unfloored tariff (14.071 for 2026), so the derivation must not floor.
+    private decimal TariffUnrounded(decimal taxableIncome)
     {
         var x = Math.Floor(Math.Max(0m, taxableIncome));
         decimal tax;
@@ -56,7 +60,7 @@ public sealed record IncomeTaxTariff(
             tax = Zone5Rate * x - Zone5Subtrahend;
         }
 
-        return Math.Floor(Math.Max(0m, tax));
+        return Math.Round(Math.Max(0m, tax), 2, MidpointRounding.AwayFromZero);
     }
 
     /// <summary>
@@ -79,7 +83,7 @@ public sealed record IncomeTaxTariff(
     private decimal DeriveClassFiveW1()
     {
         var entryRate = Zone2EntryRate / 10_000m;
-        bool MinimumStillBinds(decimal x) => entryRate * x >= (Tax(x * 1.25m) - Tax(x * 0.75m)) * 2m;
+        bool MinimumStillBinds(decimal x) => entryRate * x >= (TariffUnrounded(x * 1.25m) - TariffUnrounded(x * 0.75m)) * 2m;
 
         decimal low = 0m, high = Math.Ceiling(Zone2Upper);
         if (MinimumStillBinds(high)) return high;
