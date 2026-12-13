@@ -38,21 +38,21 @@ public static partial class PayslipTextParser
         }
 
         var period = FindPeriod(normalized);
-        if (period is not null) detected.Add("Abrechnungszeitraum");
-        var gross = Pick("Brutto", GrossLabels);
-        var net = Pick("Netto", NetLabels);
-        var payout = Pick("Auszahlung", PayoutLabels) ?? net;
-        var wageTax = Pick("Lohnsteuer", WageTaxLabels);
-        var soli = Pick("Solidaritätszuschlag", SoliLabels);
-        var church = Pick("Kirchensteuer", ChurchLabels);
-        var pension = Pick("Rentenversicherung", PensionLabels, wordStart: true);
-        var unemployment = Pick("Arbeitslosenversicherung", UnemploymentLabels, wordStart: true);
-        var health = Pick("Krankenversicherung", HealthLabels, wordStart: true);
-        var care = Pick("Pflegeversicherung", CareLabels, wordStart: true);
-        var car = Pick("Firmenwagen", CompanyCarLabels);
-        var bavEmployer = Pick("bAV Arbeitgeber", BavEmployerLabels);
-        var bav = Pick("bAV Arbeitnehmer", BavLabels, BavEmployerLabels);
-        var bonus = Pick("Bonus", BonusLabels);
+        if (period is not null) detected.Add("period");
+        var gross = Pick("gross", GrossLabels);
+        var net = Pick("net", NetLabels);
+        var payout = Pick("payout", PayoutLabels) ?? net;
+        var wageTax = Pick("wage_tax", WageTaxLabels);
+        var soli = Pick("soli", SoliLabels);
+        var church = Pick("church_tax", ChurchLabels);
+        var pension = Pick("pension", PensionLabels, wordStart: true);
+        var unemployment = Pick("unemployment", UnemploymentLabels, wordStart: true);
+        var health = Pick("health", HealthLabels, wordStart: true);
+        var care = Pick("care", CareLabels, wordStart: true);
+        var car = Pick("company_car", CompanyCarLabels);
+        var bavEmployer = Pick("bav_employer", BavEmployerLabels);
+        var bav = Pick("bav_employee", BavLabels, BavEmployerLabels);
+        var bonus = Pick("bonus", BonusLabels);
 
         decimal score = 0m;
         if (period is not null) score += 10m;

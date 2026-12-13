@@ -19,16 +19,16 @@ public static partial class ContractTextParser
         var kind = Regex.IsMatch(flat, @"(?i)nachtrag|änderungsvereinbarung|aenderungsvereinbarung|ergänzungsvereinbarung|änderungsvertrag")
             ? ContractKinds.Addendum
             : Regex.IsMatch(flat, @"(?i)arbeitsvertrag|anstellungsvertrag|dienstvertrag") ? ContractKinds.Contract : null;
-        var validFrom = Found("Gültig ab", ValidFrom(flat));
-        var gross = Found("Bruttogehalt", GrossMonthly(flat, warnings));
-        var hours = Found("Wochenstunden", Decimal(flat, @"(?i)(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:wochenstunden|stunden\s*(?:pro|je|in der|/)\s*woche|std\.?\s*/\s*woche|stunden wöchentlich)", ImportNumber.ThreeDigitTail.Decimal));
-        var vacation = Found("Urlaubstage", Decimal(flat, @"(?i)urlaub[^.\n]{0,80}?(\d{2}(?:,\d)?)\s*(?:arbeitstage|werktage|urlaubstage|tage)", ImportNumber.ThreeDigitTail.Decimal)
+        var validFrom = Found("valid_from", ValidFrom(flat));
+        var gross = Found("gross", GrossMonthly(flat, warnings));
+        var hours = Found("weekly_hours", Decimal(flat, @"(?i)(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:wochenstunden|stunden\s*(?:pro|je|in der|/)\s*woche|std\.?\s*/\s*woche|stunden wöchentlich)", ImportNumber.ThreeDigitTail.Decimal));
+        var vacation = Found("vacation_days", Decimal(flat, @"(?i)urlaub[^.\n]{0,80}?(\d{2}(?:,\d)?)\s*(?:arbeitstage|werktage|urlaubstage|tage)", ImportNumber.ThreeDigitTail.Decimal)
             ?? Decimal(flat, @"(?i)(\d{2}(?:,\d)?)\s*(?:arbeitstage|werktage|urlaubstage)\s*(?:pro|je|im)\s*(?:kalender)?jahr", ImportNumber.ThreeDigitTail.Decimal));
         var car = Regex.IsMatch(flat, @"(?i)dienstwagen|firmenwagen|dienstfahrzeug") ? (bool?)true : null;
-        if (car is not null) detected.Add("Dienstwagen");
-        var bav = Found("bAV Arbeitgeberanteil", EmployerBavShare(flat));
-        var notice = FoundText("Kündigungsfrist", Notice(flat));
-        var employer = FoundText("Arbeitgeber", Employer(flat));
+        if (car is not null) detected.Add("company_car");
+        var bav = Found("bav_employer_share", EmployerBavShare(flat));
+        var notice = FoundText("notice", Notice(flat));
+        var employer = FoundText("employer", Employer(flat));
 
         var score = 0m;
         if (validFrom is not null) score += 25m;

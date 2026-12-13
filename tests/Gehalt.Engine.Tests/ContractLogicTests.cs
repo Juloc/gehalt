@@ -218,4 +218,13 @@ public sealed class ContractLogicTests
         Assert.Null(ContractTextParser.Parse("Arbeitsvertrag\nArbeitgeberzuschuss zum Jobticket von 49 Euro").BavEmployerShare);
         Assert.Equal(50m, ContractTextParser.Parse("Arbeitsvertrag\nDer Arbeitgeberzuschuss zur betrieblichen Altersvorsorge beträgt 50 Euro").BavEmployerShare);
     }
+
+    // Review finding 12: DetectedLabels held German display words; they are codes now (I18N-01), the page writes the words.
+    // Without the change the values are "Brutto" and "Gültig ab".
+    [Fact]
+    public void DetectedLabels_AreCodes()
+    {
+        Assert.Equal(["valid_from", "gross"], ContractTextParser.Parse("Nachtrag\ngültig ab 01.01.2026 auf brutto 3.240,50 Euro").DetectedLabels);
+        Assert.Equal(["period", "gross", "net"], PayslipTextParser.Parse("Abrechnung 02.2026\nBrutto 3.000,00\nNetto 2.000,00").DetectedLabels);
+    }
 }
