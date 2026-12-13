@@ -198,6 +198,30 @@ public sealed class ProfileHistoryTests
         Assert.Equal(new DateOnly(2026, 3, 15), timeline.To);
     }
 
+    [Fact]
+    public void DatesOutsideThePriceIndexAreMarked()
+    {
+        // Fails without the fix: before 2018 and after July 2026 the index repeats its edge value (0 % inflation)
+        // and nothing said so.
+        var rows = new List<RawHistoryRow>();
+        Create(rows, new DateOnly(2015, 1, 1), "salary", "Start", Profile(50_000m));
+        var early = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2015, 1, 1), new DateOnly(2018, 6, 1), new DateOnly(2026, 12, 11));
+        Assert.True(early.Summary!.InflationOutsideIndex);
+        Assert.All(early.Points, p => Assert.True(p.InflationOutsideIndex));
+
+        var inside = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2018, 1, 1), new DateOnly(2026, 7, 31), new DateOnly(2026, 12, 11));
+        Assert.False(inside.Summary!.InflationOutsideIndex);
+        Assert.All(inside.Points, p => Assert.False(p.InflationOutsideIndex));
+        Assert.Equal(new DateOnly(2018, 1, 1), inside.Summary.IndexKnownFrom);
+        Assert.Equal(new DateOnly(2026, 7, 31), inside.Summary.IndexKnownUntil);
+
+        var late = ProfileHistory.BuildTimeline([new HistoryChain(Owner, rows)], new DateOnly(2025, 1, 1), new DateOnly(2027, 1, 1), new DateOnly(2026, 12, 11));
+        Assert.True(late.Summary!.InflationOutsideIndex);
+        Assert.True(late.Summary.IndexKnownUntil < late.Summary.CurrentDate);
+        Assert.False(late.Points.First(p => p.Date == new DateOnly(2026, 7, 1)).InflationOutsideIndex);
+        Assert.True(late.Points[^1].InflationOutsideIndex);
+    }
+
     // ---- company car (CompensationTimelineCompanyCarTests) ----
 
     [Fact]

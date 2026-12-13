@@ -68,7 +68,10 @@ public sealed record ProfileTimelinePoint(
     decimal InflationFromBaselinePercent,
     decimal RealChangeFromBaselinePercent,
     Guid? SourceEventId,
-    string? SourceEventTitle);
+    string? SourceEventTitle,
+    // True when the baseline or this date lies outside the price index (InflationIndex.FirstKnownDate to LastKnownDate):
+    // the index is repeated there, so the inflation and real-change figures of this point are not real.
+    bool InflationOutsideIndex);
 
 public sealed record ProfileTimelineSummary(
     DateOnly BaselineDate,
@@ -82,7 +85,11 @@ public sealed record ProfileTimelineSummary(
     decimal PurchasingPowerMaintenanceGrossAnnual,
     decimal NominalChangePercent,
     decimal InflationPercent,
-    decimal RealChangePercent);
+    decimal RealChangePercent,
+    // The dates the price index knows, and whether the baseline or the current date lies outside them.
+    DateOnly IndexKnownFrom,
+    DateOnly IndexKnownUntil,
+    bool InflationOutsideIndex);
 
 public sealed record ProfileTimeline(
     DateOnly From,
@@ -252,7 +259,8 @@ public static class ProfileHistory
                 RoundPercent(inflation),
                 RoundPercent(real),
                 point.Source?.Id,
-                point.Source?.Title);
+                point.Source?.Title,
+                !InflationIndex.IsKnown(baseline.Date) || !InflationIndex.IsKnown(point.Date));
         }).ToArray();
 
         var current = points[^1];
@@ -267,7 +275,10 @@ public static class ProfileHistory
             current.PurchasingPowerMaintenanceGrossAnnual,
             current.NominalChangeFromBaselinePercent,
             current.InflationFromBaselinePercent,
-            current.RealChangeFromBaselinePercent);
+            current.RealChangeFromBaselinePercent,
+            InflationIndex.FirstKnownDate,
+            InflationIndex.LastKnownDate,
+            current.InflationOutsideIndex);
 
         return new ProfileTimeline(start, end, entries, points, summary);
     }
