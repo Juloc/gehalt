@@ -163,4 +163,59 @@ public sealed class ContractLogicTests
         var slip = PayslipTextParser.Parse("Nichts");
         Assert.Equal(["reading.no_period", "reading.no_gross", "reading.no_net", "reading.low_confidence"], slip.Warnings);
     }
+
+    // Review finding 7: "\bab" matched the start of any word. Without "\b" after it, "Abgeschlossen am 15.11.2025" is the start date.
+    [Fact]
+    public void ValidFrom_IsNotTheSigningDate()
+    {
+        var result = ContractTextParser.Parse("Arbeitsvertrag\nAbgeschlossen am 15.11.2025. Gültig ab 01.01.2026");
+
+        Assert.Equal(new DateOnly(2026, 1, 1), result.ValidFrom);
+    }
+
+    // Finding 4 (contract part): the usual German form "1. Dezember 2026" was not read at all.
+    [Theory]
+    [InlineData("Arbeitsvertrag\nGültig ab 1. Dezember 2026", 2026, 12, 1)]
+    [InlineData("Arbeitsvertrag\nDas Arbeitsverhältnis beginnt am 15. März 2027", 2027, 3, 15)]
+    public void ValidFrom_ReadsAMonthName(string text, int year, int month, int day)
+    {
+        Assert.Equal(new DateOnly(year, month, day), ContractTextParser.Parse(text).ValidFrom);
+    }
+
+    // Finding 6: the legal form was found inside words. Without the word boundary the names are cut to "Muster Se" and "Musterlag".
+    [Theory]
+    [InlineData("zwischen der Muster Services GmbH", "Muster Services GmbH")]
+    [InlineData("zwischen der Musterlager GmbH", "Musterlager GmbH")]
+    [InlineData("zwischen der Beispiel GmbH", "Beispiel GmbH")]
+    public void Employer_IsNotCutInsideAWord(string text, string expected)
+    {
+        Assert.Equal(expected, ContractTextParser.Parse("Arbeitsvertrag\n" + text + ", Musterweg 1").Employer);
+    }
+
+    // Finding 8: cents were dropped ("auf brutto 3.240,50 Euro" gave 3240), a yearly amount was read as monthly,
+    // and any employer subsidy was the bAV share. Each assertion fails without its part of the fix.
+    [Fact]
+    public void Gross_KeepsTheCents()
+    {
+        Assert.Equal(3_240.50m, ContractTextParser.Parse("Nachtrag\nEr erhält auf brutto 3.240,50 Euro").GrossMonthly);
+        Assert.Equal(3_240m, ContractTextParser.Parse("Nachtrag\nEr erhält auf brutto 3.240.- Euro").GrossMonthly);
+    }
+
+    [Theory]
+    [InlineData("Arbeitsvertrag\njährliches Bruttogehalt von 60.000 €")]
+    [InlineData("Arbeitsvertrag\nJahres-Bruttogehalt 60.000 €")]
+    public void YearlyGross_IsDividedByTwelve(string text)
+    {
+        var result = ContractTextParser.Parse(text);
+
+        Assert.Equal(5_000m, result.GrossMonthly);
+        Assert.Contains("reading.annual_converted", result.Warnings);
+    }
+
+    [Fact]
+    public void EmployerSubsidy_IsTheBavShareOnlyForAPensionScheme()
+    {
+        Assert.Null(ContractTextParser.Parse("Arbeitsvertrag\nArbeitgeberzuschuss zum Jobticket von 49 Euro").BavEmployerShare);
+        Assert.Equal(50m, ContractTextParser.Parse("Arbeitsvertrag\nDer Arbeitgeberzuschuss zur betrieblichen Altersvorsorge beträgt 50 Euro").BavEmployerShare);
+    }
 }
