@@ -30,6 +30,29 @@ public sealed class ProfileHistoryTests
     }
 
     [Fact]
+    public void TheFirstEventCanBeEdited_WhenASecondEventHasTheSameDate()
+    {
+        // Fails without the fix: the state before A was resolved from B alone, B's diff patch met nothing and
+        // DeserializeProfile threw "Name is required".
+        var rows = new List<RawHistoryRow>();
+        var first = Create(rows, new DateOnly(2024, 1, 1), "salary", "Start", Profile(50_000m));
+        Create(rows, new DateOnly(2024, 1, 1), "tax", "Steuerklasse IV", Profile(50_000m) with { TaxClass = 4 });
+
+        var patch = ProfileHistory.UpdatePatch(rows, Owner, first.Id, new DateOnly(2024, 1, 1), Profile(52_000m));
+
+        Assert.NotNull(patch);
+        Assert.NotNull(patch["name"]);
+        Assert.Equal(52_000m, patch["annualGross"]!.GetValue<decimal>());
+        Update(rows, first.Id, new DateOnly(2024, 1, 1), "Start", Profile(52_000m));
+        var entries = ProfileHistory.BuildEntries(rows, Owner);
+        Assert.Equal(first.Id, entries[0].Id);
+        Assert.Equal(52_000m, entries[0].ResolvedProfile.AnnualGross);
+        Assert.Equal(1, entries[0].ResolvedProfile.TaxClass);
+        Assert.Equal(52_000m, entries[1].ResolvedProfile.AnnualGross);
+        Assert.Equal(4, entries[1].ResolvedProfile.TaxClass);
+    }
+
+    [Fact]
     public void MovingTaxEventAfterRaiseDoesNotResetLaterSalary()
     {
         var rows = new List<RawHistoryRow>();
@@ -171,7 +194,10 @@ public sealed class ProfileHistoryTests
         var patch = ProfileHistory.UpdatePatch(rows, Owner, id, date, profile);
         Assert.NotNull(patch);
         var index = rows.FindIndex(x => x.Id == id);
-        var sequence = rows.Where(x => x.EffectiveDate == date && x.Id != id).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
+        // As the store does: an unchanged date keeps the place, a new date goes behind the events of that date.
+        var sequence = rows[index].EffectiveDate == date
+            ? rows[index].Sequence
+            : rows.Where(x => x.EffectiveDate == date && x.Id != id).Select(x => x.Sequence).DefaultIfEmpty(0).Max() + 1;
         rows[index] = rows[index] with { EffectiveDate = date, Sequence = sequence, Title = title, Patch = patch };
     }
 

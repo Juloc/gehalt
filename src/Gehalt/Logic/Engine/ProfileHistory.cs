@@ -116,8 +116,14 @@ public static class ProfileHistory
         var currentEntry = BuildEntries(all, ownerId).First(x => x.Id == id);
         _ = GermanCompensationCalculator.Calculate(profile);
         var userEdits = BuildPatch(currentEntry.ResolvedProfile, profile);
-        var withoutCurrent = all.Where(x => x.Id != id).ToArray();
-        var insertionState = ResolveAtInsertion(withoutCurrent, effectiveDate);
+        // The state the event sits on. With an unchanged date the event keeps its place, so only the rows before it
+        // count (the first of two events on one day starts from nothing and gets a full patch); a changed date puts
+        // it behind everything on that date, as the store does.
+        var others = all.Where(x => x.Id != id);
+        var rowsBefore = effectiveDate == currentRow.EffectiveDate
+            ? others.Where(x => Precedes(x, currentRow)).ToArray()
+            : others.ToArray();
+        var insertionState = ResolveAtDate(rowsBefore, effectiveDate);
         var patch = insertionState is null
             ? BuildPatch(null, profile)
             : MergePatchObjects(currentRow.Patch.AsObject(), userEdits);
@@ -269,6 +275,9 @@ public static class ProfileHistory
             state = ApplyPatch(state, row.Patch);
         return state is null ? null : DeserializeProfile(state);
     }
+
+    private static bool Precedes(RawHistoryRow a, RawHistoryRow b) =>
+        (a.EffectiveDate, a.Sequence, a.CreatedAt).CompareTo((b.EffectiveDate, b.Sequence, b.CreatedAt)) < 0;
 
     public static CompensationProfileInput? ResolveAtInsertion(IReadOnlyList<RawHistoryRow> rows, DateOnly date) => ResolveAtDate(rows, date);
 
