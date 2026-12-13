@@ -29,7 +29,7 @@ Status: **scope agreed, nothing built.** Next: complete the inventory of FullWor
 
 ## Version 1.0
 
-Only one milestone is open at a time. Each one ends in something that runs against the test data and can be shown. Order as agreed; details follow after the architecture.
+Milestones 1 to 3 may run in parallel, each slice on its own branch (owner, 2026-12-13). Each one ends in something that runs against the test data and can be shown. Order as agreed; details follow after the architecture.
 
 | # | Milestone | Done when |
 |---|---|---|
