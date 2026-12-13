@@ -111,7 +111,7 @@ The field names are fixed as files in `base/docs/capabilities/` with Finanzen. A
 
 ## 9. Audit, tests, checks
 
-- Audit events: `profile.updated`, `history.added/updated/deleted`, `other_income.*`, `document.uploaded/read/committed/dismissed/deleted`, `payslip.*`, `contract_state.*`, `paperless.connected/removed`, `pension.contract.*`, `pension.snapshot/contribution/cost/allocation.added`, `share.*`. Ids and kinds only, no amounts.
+- Audit events: `profile.updated`, `history.added/updated/deleted`, `other_income.*`, `document.uploaded/read/reviewed/committed/dismissed/deleted`, `payslip.*`, `contract_state.*`, `paperless.connected/removed`, `pension.contract.*`, `pension.snapshot/contribution/cost/allocation.added`, `share.*`. Ids and kinds only, no amounts.
 - Tests: the ported engine tests; isolation (person B never reads or changes A's rows, on every route and door); migrations; the payslip month rule; the sealed token never in an answer.
 - Checks run through `base/tools/check.sh` under `devq nice -n 10` (C-08, C-25); every page is looked at on the phone (375 px) and wide, light and dark (C-10).
 

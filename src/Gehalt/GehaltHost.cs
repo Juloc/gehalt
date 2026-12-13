@@ -5,6 +5,7 @@ using Base.Service;
 using Base.Ui;
 using Base.Web;
 using Base.Web.Settings;
+using Gehalt.Documents;
 
 namespace Gehalt;
 
@@ -41,8 +42,8 @@ public static class GehaltHost
         Roles =
         [
             new(Roles.Admin, new Localized("Administrator", "Administration")),
-            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write", "salary.read", "salary.write"]),
-            new("viewer", new Localized("Viewer", "Leser"), ["items.read", "salary.read"]),
+            new("member", new Localized("Member", "Mitglied"), ["items.read", "items.write", "salary.read", "salary.write", "documents.read", "documents.write"]),   // documents.*: slice 2a
+            new("viewer", new Localized("Viewer", "Leser"), ["items.read", "salary.read", "documents.read"]),   // documents.read: slice 2a
         ],
     };
 
@@ -68,6 +69,12 @@ public static class GehaltHost
         if (args.Contains(DeskDemoFlag))
             definition = definition with { Desk = new Base.Web.Desk.DeskOptions { Apps = _ => [new("todo", "Todo", "/icon.svg", "/", Symbol: "check"), new("calendar", "Calendar", "/icon.svg", "https://calendar.example.com/", "dates", Symbol: "calendar"), new("notes", "Notes", "/icon.svg", "https://notes.example.com/", Symbol: "school")] } };
         builder.Services.AddSingleton<AppAudit>();          // the audit row of every write of the salary services (stopgap, C-14)
+        // slice 2a: documents, payslips, contract states (the parts the services share, and the observer that turns an uploaded file into a document)
+        builder.Services.AddSingleton<DocumentIntake>();
+        builder.Services.AddSingleton<PayslipWriter>();
+        builder.Services.AddSingleton<ContractWriter>();
+        builder.Services.AddSingleton<DocumentCommit>();
+        builder.Services.AddSingleton<Base.Web.Files.IFileObserver, UploadObserver>();
         builder.AddBase(definition);
         var app = builder.Build();
         app.UseBase();
