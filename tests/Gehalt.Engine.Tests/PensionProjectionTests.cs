@@ -634,6 +634,26 @@ public sealed class PensionVariantsTests
     }
 
     /// <summary>
+    /// A contribution month is paid only while month &lt; MonthsBetween(today, ValidUntil). From 31 Jan to
+    /// 28 Feb is no whole month (AddMonths would clamp to 28 Feb and pay one), 15 Jan to 15 Mar is two.
+    /// </summary>
+    [Theory]
+    [InlineData(2027, 1, 31, 2027, 2, 28, 0)]
+    [InlineData(2027, 1, 15, 2027, 3, 15, 2)]
+    public void A_contribution_month_is_paid_only_by_the_whole_month_rule(
+        int ty, int tm, int td, int uy, int um, int ud, int paid)
+    {
+        var facts = Facts(
+            [Contract("Befristet", out var id)],
+            snapshots: [Snapshot(id, 10_000m)],
+            contributions: [Contribution(id, employee: 100m, until: new DateOnly(uy, um, ud))]);
+
+        var outcome = PensionVariants.Project(facts, new BavProjectionRequest(ReturnPercent: 5m), new DateOnly(ty, tm, td));
+
+        Assert.Equal(paid * 100m, Assert.Single(outcome.Projection!.Contracts).EmployeeContributionsAhead);
+    }
+
+    /// <summary>
     /// Finding 12. The cause investment_concept. Left: A (0.30, factor 30) + B (0.50, no factor); right: C
     /// (0.80, factor 30); no costs, no contributions, 354 months at 5 %, growth 1.05^29.5 = about 4.2175.
     /// Same money and costs, capital delta 0. Annuity: left A only, 0.30 x 4.2175 / 10 000 x 30 = 0.0038 (0.00);

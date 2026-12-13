@@ -220,9 +220,10 @@ public static class PensionVariants
 
             // The horizon is projected in segments of equal months. A month takes the contribution row in
             // force at its start (a row that ends and has a successor, or one that starts later, is read
-            // in the month it applies) and pays only if the row lasts to the end of the month, which is
-            // the whole-month rule of MonthsBetween. A cost row is charged for the whole months before
-            // its AppliesUntilDate and drops out after it. Segments chain exactly like one loop would.
+            // in the month it applies) and pays only while month < MonthsBetween(today, ValidUntil), the
+            // whole-month rule (a month that ends after the row's end date is not paid, also when
+            // AddMonths clamps the day). A cost row follows the same rule with its AppliesUntilDate
+            // and drops out after it. Segments chain exactly like one loop would.
             var paidUp = contract.Status == BavContractStatuses.PaidUp;
             var contributing = request.ContinueContributions && !paidUp; // paid up takes no contribution (PM)
             var capital = balance;
@@ -317,19 +318,23 @@ public static class PensionVariants
     ///
     /// Effektivkosten is an aggregate <b>over</b> the other kinds, so it replaces their sum instead of
     /// joining it. A row counts when it still applies on <paramref name="today"/> (the date the caller asks
-    /// about: today for the figure shown, the end of a month for the projection of that month). Where it
+    /// about: today for the figure shown). With <paramref name="wholeMonth"/> a row counts for month
+    /// <c>Month</c> of the projection only while that month is a whole month before its end date
+    /// (<c>MonthsBetween</c>), the same rule that lets a contribution month be paid. Where it
     /// is absent the newest row per kind is summed — newest per kind, because two
     /// dated rows for the same kind are a correction and its predecessor, not two costs.
     /// </summary>
     private static (decimal Percent, bool IncludesEstimates) Costs(
-        IEnumerable<BavCostFacts> costs, BavContractFacts contract, DateOnly today)
+        IEnumerable<BavCostFacts> costs, BavContractFacts contract, DateOnly today, (DateOnly From, int Month)? wholeMonth = null)
     {
         var paidUp = contract.Status == BavContractStatuses.PaidUp;
         var applicable = costs.Where(row => row.ContractId == contract.Id
                                             && row.Basis == BavCostTerms.PercentOfCapital
                                             && row.Percent is not null
                                             && row.Timing != BavCostTerms.Incurred
-                                            && (row.AppliesUntilDate is null || row.AppliesUntilDate >= today)
+                                            && (row.AppliesUntilDate is null || (wholeMonth is { } w
+                                                ? w.Month < PensionProjectionCalculator.MonthsBetween(w.From, row.AppliesUntilDate.Value)
+                                                : row.AppliesUntilDate >= today))
                                             && (!paidUp || row.ContinuesWhenPaidUp))
             .ToList();
         if (applicable.Count == 0) return (0m, false);
@@ -364,10 +369,10 @@ public static class PensionVariants
     {
         var start = today.AddMonths(month);
         var end = today.AddMonths(month + 1);
-        var cost = Costs(facts.Costs, contract, end).Percent;
+        var cost = Costs(facts.Costs, contract, end, (today, month)).Percent;
 
         var row = contributing ? Running(facts.Contributions, contract.Id, start) : null;
-        if (row is null || (row.ValidUntil is { } until && until < end)) return (0m, 0m, cost);
+        if (row is null || (row.ValidUntil is { } until && month >= PensionProjectionCalculator.MonthsBetween(today, until))) return (0m, 0m, cost);
 
         var monthlyFactor = BavContributionCycles.PaymentsPerYear(row.Cycle) / 12m;
         return (row.EmployeeAmount * monthlyFactor,
