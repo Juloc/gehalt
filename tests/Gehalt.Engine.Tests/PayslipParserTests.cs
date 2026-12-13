@@ -171,4 +171,23 @@ public sealed class PayslipParserTests
         Assert.Equal(2_000m, result.NetPay);
         Assert.Contains("reading.no_gross", result.Warnings);
     }
+
+    // Review finding 2: the dot-decimal alternative read the front of a date or of a MM.YYYY period as money
+    // ("27.02" of "27.02.2026", "02.20" of "02.2026"). Without the boundaries the payout is 27.02 and the gross is 2.20.
+    [Fact]
+    public void DateOnALabelLine_IsNotReadAsMoney()
+    {
+        Assert.Equal(2_345.67m, PayslipTextParser.Parse("Auszahlung am 27.02.2026 2.345,67").Payout);
+
+        var header = PayslipTextParser.Parse("Brutto/Netto-Abrechnung 02.2026\nNetto 2.000,00");
+        Assert.Null(header.GrossPay);
+        Assert.Equal(2_000m, header.NetPay);
+    }
+
+    [Fact]
+    public void DotLeaderAmount_IsStillRead()
+    {
+        Assert.Equal(3_500m, PayslipTextParser.Parse("Lohnsteuer ..... 3.500,00").WageTax);
+        Assert.Equal(12.34m, PayslipTextParser.Parse("Lohnsteuer 12.34").WageTax);
+    }
 }

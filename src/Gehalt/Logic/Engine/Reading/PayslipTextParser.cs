@@ -167,7 +167,7 @@ public static partial class PayslipTextParser
         return Regex.Replace(builder.ToString(), "[ \\t]+", " ").ToLowerInvariant();
     }
 
-    [GeneratedRegex(@"(?<!\d)([-+]?\d{1,3}(?:[. ]\d{3})*(?:,\d{2})|[-+]?\d+(?:,\d{2})|[-+]?\d+\.\d{2})(?:\s*(?:€|eur))?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<!\d)([-+]?\d{1,3}(?:[. ]\d{3})*(?:,\d{2})|[-+]?\d+(?:,\d{2})|(?<!\.)[-+]?\d+\.\d{2}(?![.\d]))(?:\s*(?:€|eur))?", RegexOptions.IgnoreCase)]
     private static partial Regex MoneyRegex();
 
     [GeneratedRegex(@"(?:abrechnungs(?:monat|zeitraum)?|monat|für|fuer)?\s*[:\-]?\s*(0?[1-9]|1[0-2])[./-](20\d{2})", RegexOptions.IgnoreCase)]
