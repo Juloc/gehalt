@@ -1,0 +1,91 @@
+using Base.Core;
+using Base.Service;
+using Gehalt.Engine;
+
+namespace Gehalt.Salary;
+
+/// <summary>The events of the person's history in order, each with the profile in force after it, what it changed and the figures. The statement names the owner (DATA-03).</summary>
+[ServiceEndpoint("GET", "/api/salary/history")]
+[NoTool("milestone 1 has no AI tools for the salary data")]
+public sealed class ReadHistory : Service<None, IReadOnlyList<HistoryEntryView>>
+{
+    public override ServiceInfo Info => new(Op.Read, "salary.read");
+
+    protected override async ValueTask<Result<IReadOnlyList<HistoryEntryView>>> Run(Call<None> c)
+    {
+        var rows = await c.Sql.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
+        return ProfileHistory.BuildEntries(rows, c.UserId).Select(SalaryRows.View).ToList();
+    }
+}
+
+/// <summary>Adds an event: its patch is the difference to the profile in force at that date (everything for the first). The audit row <c>history.added</c> is in the same commit; it holds the kind, never an amount or the title.</summary>
+[ServiceEndpoint("POST", "/api/salary/history")]
+[NoTool("milestone 1 has no AI tools for the salary data")]
+public sealed class AddHistoryEvent(AppAudit audit) : Service<NewHistoryEvent, Guid>
+{
+    public override ServiceInfo Info => new(Op.Write, "salary.write");
+
+    protected override Error? Validate(NewHistoryEvent input) => input.Clean().Check.Error;
+
+    protected override async ValueTask<Result<Guid>> Run(Call<NewHistoryEvent> c)
+    {
+        var (type, title, note, _) = c.In.Clean();
+        if (SalaryRows.CheckProfile(c.In.Profile, c.In.EffectiveDate.Year, "history.profile_invalid") is { } error) return error;
+        var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
+        var patch = ProfileHistory.CreatePatch(rows, c.In.EffectiveDate, c.In.Profile);
+        var id = Ids.New();
+        await c.Tx.ExecAsync("""
+            insert into history_events (id, user_id, effective_date, sort_order, event_type, title, note, patch)
+            values ($1, $2, $3, coalesce((select max(sort_order) + 1 from history_events where user_id = $2 and effective_date = $3), 1), $4, $5, $6, $7::jsonb)
+            """, c.Ct, id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions));
+        await audit.AddAsync(c.Tx, c.UserId, "history.added", id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
+        return id;
+    }
+}
+
+/// <summary>Changes an event of the person: only what was changed is merged into its own patch, so later events keep theirs. An id of somebody else's is "not found" and changes nothing.</summary>
+[ServiceEndpoint("PUT", "/api/salary/history/{id}")]
+[NoTool("milestone 1 has no AI tools for the salary data")]
+public sealed class UpdateHistoryEvent(AppAudit audit) : Service<HistoryEventChange, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "salary.write");
+
+    protected override Error? Validate(HistoryEventChange input) => input.Clean().Check.Error;
+
+    protected override async ValueTask<Result<None>> Run(Call<HistoryEventChange> c)
+    {
+        var (type, title, note, _) = c.In.Clean();
+        var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
+        if (rows.All(r => r.Id != c.In.Id)) return Error.NotFound();
+        System.Text.Json.Nodes.JsonObject? patch = null;
+        if (SalaryRows.Guard(() => patch = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
+        if (patch is null) return Error.NotFound();
+        var changed = await c.Tx.ExecAsync("""
+            update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8,
+                sort_order = coalesce((select max(h.sort_order) + 1 from history_events h where h.user_id = $2 and h.effective_date = $3 and h.id <> $1), 1)
+            where id = $1 and user_id = $2
+            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions), DateTimeOffset.UtcNow);
+        if (changed != 1) return Error.NotFound();
+        await audit.AddAsync(c.Tx, c.UserId, "history.updated", c.In.Id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
+        return new None();
+    }
+}
+
+/// <summary>Deletes an event. When it was the first, the next one gets the full patch and becomes the baseline (as FullWorth does), in the same transaction. Dangerous, so it is never freed.</summary>
+[ServiceEndpoint("DELETE", "/api/salary/history/{id}")]
+[NoTool("milestone 1 has no AI tools for the salary data")]
+public sealed class DeleteHistoryEvent(AppAudit audit) : Service<HistoryEventRef, None>
+{
+    public override ServiceInfo Info => new(Op.Write, "salary.write") { Danger = Danger.Dangerous };
+
+    protected override async ValueTask<Result<None>> Run(Call<HistoryEventRef> c)
+    {
+        var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
+        var promotion = ProfileHistory.PromotionOnDelete(rows, c.UserId, c.In.Id);
+        if (await c.Tx.ExecAsync("delete from history_events where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
+        if (promotion is not null)
+            await c.Tx.ExecAsync("update history_events set patch = $3::jsonb, updated_at = $4 where id = $1 and user_id = $2", c.Ct, promotion.Id, c.UserId, promotion.PatchJson, DateTimeOffset.UtcNow);
+        await audit.AddAsync(c.Tx, c.UserId, "history.deleted", c.In.Id, null, c.Ct);
+        return new None();
+    }
+}

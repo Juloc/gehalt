@@ -1,0 +1,148 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Gehalt.Engine;
+
+namespace Gehalt.Tests;
+
+/// <summary>The salary services through their JSON doors: the audit row of each write, the engine's refusal, the months, the next salary and the promotion on delete.</summary>
+public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
+{
+    private static readonly CompensationProfileInput Profile = new("Test", 71234m, AnnualBonus: 4711m);
+
+    private async Task<int> AuditCountAsync(Guid person) => int.Parse((await app.Kit.ScalarTextAsync("select count(*) from app_audit where user_id = $1", person))!);
+
+    [Fact]
+    public async Task Each_write_leaves_exactly_one_audit_row_without_an_amount()
+    {
+        var p = await app.PersonAsync("Audit");
+        var count = await AuditCountAsync(p.Id);
+        async Task One(string action, Func<Task> write)
+        {
+            await write();
+            Assert.Equal(++count, await AuditCountAsync(p.Id));
+            Assert.Equal(action, await app.Kit.ScalarTextAsync("select action from app_audit where user_id = $1 order by at desc, id desc limit 1", p.Id));
+        }
+        Guid ev = default, other = default;
+        await One("profile.updated", () => p.OkAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile), payDay = 28 }));
+        await One("history.added", async () => ev = await p.AddEventAsync("2026-01-01", Profile));
+        await One("history.updated", () => p.OkAsync("PUT", $"/api/salary/history/{ev}", new { effectiveDate = "2026-01-01", eventType = "salary", title = "Raise", profile = SalaryApp.Json(Profile with { AnnualGross = 73000.55m }) }));
+        await One("other_income.added", async () => other = (await p.AddOtherAsync("Private Rente", 1234.56m)).GetGuid());
+        await One("other_income.updated", () => p.OkAsync("PUT", $"/api/salary/other-income/{other}", new { incomeType = "private-rente", monthlyAmount = 1300.99m, validFrom = "2026-01-01" }));
+        await One("other_income.deleted", () => p.OkAsync("DELETE", $"/api/salary/other-income/{other}"));
+        await One("history.deleted", () => p.OkAsync("DELETE", $"/api/salary/history/{ev}"));
+
+        // no amount in any detail (the figures used above: 71234, 4711, 73000.55, 1234.56, 1300.99)
+        var details = await app.Kit.ScalarTextAsync("select string_agg(detail::text, ' ') from app_audit where user_id = $1", p.Id);
+        Assert.DoesNotMatch(new Regex(@"71234|4711|73000|1234|1300"), details!);
+    }
+
+    [Fact]
+    public async Task A_refused_write_leaves_no_audit_row()
+    {
+        var p = await app.PersonAsync("Refused");
+        var (status, code, fields) = await p.FailAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile with { AnnualGross = -1m }) });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("profile.invalid", code);
+        Assert.True(fields.TryGetProperty("annualGross", out _));
+        Assert.Equal(0, await AuditCountAsync(p.Id));
+        Assert.Equal(JsonValueKind.Null, (await p.OkAsync("GET", "/api/salary/profile")).GetProperty("profile").ValueKind);        // nothing was stored
+        Assert.Equal("profile.invalid", (await p.FailAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile with { TaxClass = 9 }) })).Code);
+        Assert.Equal("history.profile_invalid", (await p.FailAsync("POST", "/api/salary/history", new { effectiveDate = "2026-01-01", eventType = "salary", title = "x", profile = SalaryApp.Json(Profile with { AnnualGross = -5m }) })).Code);
+        Assert.Equal("invalid", (await p.FailAsync("POST", "/api/salary/history", new { effectiveDate = "2026-01-01", eventType = "nonsense", title = "", profile = SalaryApp.Json(Profile) })).Code);
+        Assert.Equal(0, await AuditCountAsync(p.Id));
+    }
+
+    [Fact]
+    public async Task The_months_of_a_year_add_up_to_the_engines_annual_net()
+    {
+        var p = await app.PersonAsync("Months");
+        Assert.Equal(0, (await p.OkAsync("GET", "/api/salary/months?year=2026")).GetArrayLength());        // no profile in force
+        await p.AddEventAsync("2026-01-01", Profile);
+        var months = (await p.OkAsync("GET", "/api/salary/months?year=2026")).EnumerateArray().ToList();
+        Assert.Equal(12, months.Count);
+        Assert.All(months, m => Assert.Equal("computed", m.GetProperty("source").GetString()));
+        var annual = GermanCompensationCalculator.Calculate(Profile with { TaxYear = 2026 });
+        Assert.Equal(annual.EstimatedCashNetAnnual, months.Sum(m => m.GetProperty("net").GetDecimal()));
+        Assert.Equal(annual.CashGrossAnnual, months.Sum(m => m.GetProperty("gross").GetDecimal()));
+        Assert.Equal("invalid", (await p.FailAsync("GET", "/api/salary/months?year=1800")).Code);
+    }
+
+    [Fact]
+    public async Task The_next_salary_needs_a_pay_day_and_a_profile()
+    {
+        var p = await app.PersonAsync("Next");
+        var none = await p.OkAsync("GET", "/api/salary/next");
+        Assert.False(none.TryGetProperty("date", out _) || none.TryGetProperty("net", out _));        // nothing saved: null, so not written
+        Assert.Equal("computed", none.GetProperty("source").GetString());
+
+        await p.OkAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile) });        // a profile but no pay day
+        Assert.False((await p.OkAsync("GET", "/api/salary/next")).TryGetProperty("date", out _));
+
+        await p.OkAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile), payDay = 28 });
+        var next = await p.OkAsync("GET", "/api/salary/next");
+        var date = DateOnly.Parse(next.GetProperty("date").GetString()!);
+        Assert.True(date >= DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)));
+        Assert.NotEqual(DayOfWeek.Saturday, date.DayOfWeek);
+        Assert.NotEqual(DayOfWeek.Sunday, date.DayOfWeek);
+        Assert.Equal(GermanCompensationCalculator.Calculate(Profile with { TaxYear = date.Year }).EstimatedCashNetMonthly, next.GetProperty("net").GetDecimal());
+        Assert.Equal("invalid", (await p.FailAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile), payDay = 32 })).Code);
+    }
+
+    [Fact]
+    public async Task Deleting_the_first_event_makes_the_next_one_the_baseline()
+    {
+        var p = await app.PersonAsync("Promote");
+        var first = await p.AddEventAsync("2024-01-01", new CompensationProfileInput("Test", 50000m));
+        var second = await p.AddEventAsync("2025-01-01", new CompensationProfileInput("Test", 60000m));
+        var patch = JsonNode.Parse((await app.Kit.ScalarTextAsync("select patch::text from history_events where id = $1", second))!)!.AsObject();
+        Assert.Single(patch);                       // only the raise: the name stays the baseline's
+        Assert.Equal(60000m, patch["annualGross"]!.GetValue<decimal>());
+
+        await p.OkAsync("DELETE", $"/api/salary/history/{first}");
+        var after = JsonNode.Parse((await app.Kit.ScalarTextAsync("select patch::text from history_events where id = $1", second))!)!.AsObject();
+        Assert.Equal("Test", after["name"]!.GetValue<string>());        // the full patch now
+        Assert.Equal(60000m, after["annualGross"]!.GetValue<decimal>());
+        var entries = (await p.OkAsync("GET", "/api/salary/history")).EnumerateArray().ToList();
+        Assert.Single(entries);
+        Assert.Equal(60000m, entries[0].GetProperty("profile").GetProperty("annualGross").GetDecimal());
+        Assert.Equal(2025, entries[0].GetProperty("rulesTaxYear").GetInt32());
+        Assert.Equal(HttpStatusCode.NotFound, (await p.FailAsync("DELETE", $"/api/salary/history/{first}")).Status);        // gone
+    }
+
+    [Fact]
+    public async Task The_timeline_names_the_rules_year_and_the_price_data()
+    {
+        var p = await app.PersonAsync("Timeline");
+        await p.AddEventAsync("2022-01-01", new CompensationProfileInput("Test", 50000m));
+        await p.AddEventAsync("2025-01-01", new CompensationProfileInput("Test", 60000m));
+        var timeline = await p.OkAsync("GET", "/api/salary/timeline?from=2022-01-01&to=2026-01-01");
+        var points = timeline.GetProperty("points").EnumerateArray().ToList();
+        Assert.True(points.Count >= 2);
+        Assert.Equal(2022, points[0].GetProperty("rulesTaxYear").GetInt32());
+        Assert.Equal(InflationIndex.DataAsOf, timeline.GetProperty("inflationDataAsOf").GetString());
+        Assert.Equal("invalid", (await p.FailAsync("GET", "/api/salary/timeline?from=2026-01-01&to=2022-01-01")).Code);
+    }
+
+    [Fact]
+    public async Task Other_income_is_folded_to_a_kind_and_checked()
+    {
+        var p = await app.PersonAsync("Other");
+        await p.AddOtherAsync("Private Rente", 100m);
+        var row = (await p.OkAsync("GET", "/api/salary/other-income"))[0];
+        Assert.Equal("private-rente", row.GetProperty("incomeType").GetString());
+        Assert.Equal(1200m, row.GetProperty("annualAmount").GetDecimal());
+        Assert.Equal("invalid", (await p.FailAsync("POST", "/api/salary/other-income", new { incomeType = "x", monthlyAmount = -1m, validFrom = "2026-01-01" })).Code);
+        Assert.Equal("invalid", (await p.FailAsync("POST", "/api/salary/other-income", new { incomeType = "x", monthlyAmount = 1m, validFrom = "2026-02-01", validTo = "2026-01-01" })).Code);
+    }
+
+    [Fact]
+    public async Task A_viewer_reads_but_does_not_write()
+    {
+        var viewer = await app.PersonAsync("Viewer", "viewer");
+        Assert.True((await viewer.OkAsync("GET", "/api/salary/history")).ValueKind == JsonValueKind.Array);
+        using var response = await viewer.SendAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile) });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+}
