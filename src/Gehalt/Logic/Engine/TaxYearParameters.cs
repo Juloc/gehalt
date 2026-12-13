@@ -27,8 +27,13 @@ public sealed record IncomeTaxTariff(
 {
     private static readonly ConcurrentDictionary<IncomeTaxTariff, decimal> ClassFiveW1Cache = new();
 
-    /// <summary>§32a EStG: annual income tax on a rounded-down taxable income.</summary>
-    public decimal Tax(decimal taxableIncome)
+    /// <summary>§32a EStG: annual income tax on a rounded-down taxable income; the tax itself is rounded down to the
+    /// full euro too (§32a Abs. 1 Satz 6 EStG, PAP UPTAB).</summary>
+    public decimal Tax(decimal taxableIncome) => Math.Floor(TariffUnrounded(taxableIncome));
+
+    // The tariff before the full-euro floor, at cent precision as before DECISIONS 24. Only the W1 derivation uses
+    // it: the BMF publishes W1 from the unfloored tariff (14.071 for 2026), so the derivation must not floor.
+    private decimal TariffUnrounded(decimal taxableIncome)
     {
         var x = Math.Floor(Math.Max(0m, taxableIncome));
         decimal tax;
@@ -78,7 +83,7 @@ public sealed record IncomeTaxTariff(
     private decimal DeriveClassFiveW1()
     {
         var entryRate = Zone2EntryRate / 10_000m;
-        bool MinimumStillBinds(decimal x) => entryRate * x >= (Tax(x * 1.25m) - Tax(x * 0.75m)) * 2m;
+        bool MinimumStillBinds(decimal x) => entryRate * x >= (TariffUnrounded(x * 1.25m) - TariffUnrounded(x * 0.75m)) * 2m;
 
         decimal low = 0m, high = Math.Ceiling(Zone2Upper);
         if (MinimumStillBinds(high)) return high;
@@ -99,6 +104,9 @@ public sealed record IncomeTaxTariff(
 /// </summary>
 public sealed record TaxYearParameters(
     int Year,
+    // The year whose §32a tariff / BMF PAP the row really uses: equal to Year, except while the next year's tariff
+    // is not law yet (the 2027 row keeps the 2026 tariff on purpose, DECISIONS 15).
+    int TariffYear,
     IncomeTaxTariff IncomeTax,
     // Solidaritätszuschlag (SolzG 1995). The exemption limit is the annual wage-tax Freigrenze for tax classes
     // I/II/IV/V/VI; class III uses twice the amount.
@@ -210,6 +218,7 @@ public static class TaxYearTable
     /// Resolves the parameter set for a year. An unset year (and any year after the newest seeded one) uses the
     /// newest seeded year; a year before the first seeded one uses the first seeded year, which is the closest
     /// law we have. Never throws, so an odd snapshot year can never break a calculation.
+    /// A null year is the newest row, which is not necessarily the year of today: callers set the year (DECISIONS 29).
     /// </summary>
     public static TaxYearParameters Get(int? year)
     {
@@ -322,7 +331,7 @@ public static class TaxYearTable
             Year(2025,
                 new IncomeTaxTariff(12_096m, 17_443m, 932.30m, 1_400m, 68_480m, 176.64m, 2_397m, 1_015.13m,
                     277_825m, 0.42m, 10_911.92m, 0.45m, 19_246.67m),
-                soliLimit: 19_450m, soliGlide: 0.119m,
+                soliLimit: 19_950m, soliGlide: 0.119m,
                 employeeLumpSum: 1_230m, singleParent: 4_260m, childAllowance: 9_600m,
                 averageAdditional: 0.025m, additionalEmployeeShare: 0.5m,
                 unemployment: 0.026m, care: 0.036m, childless: 0.006m, childDiscount: 0.0025m,
@@ -330,7 +339,9 @@ public static class TaxYearTable
                 provisionPhaseIn: 1.00m,
                 averageEarnings: 49147m, currentPensionValue: 40.79m,
                 source: "§32a EStG 2025 (Steuerfortentwicklungsgesetz); SVRechGrV 2025 — first year with a "
-                    + "unified east/west pension ceiling; PV 3,60 %; Ø Zusatzbeitrag 2,5 %"),
+                    + "unified east/west pension ceiling; PV 3,60 %; Ø Zusatzbeitrag 2,5 %; Soli-Freigrenze "
+                    + "19.950 € (§3 Abs. 3 SolzG 1995 as changed by Art. 3 SteFeG, BGBl. 2024 I Nr. 449, first "
+                    + "applied 2025 per §6 Abs. 26 SolzG; amounts in BT-Drs. 20/12778; 20.350 € from 2026)"),
 
             Year(2026,
                 new IncomeTaxTariff(12_348m, 17_799m, 914.51m, 1_400m, 69_878m, 173.10m, 2_397m, 1_034.87m,
@@ -356,7 +367,9 @@ public static class TaxYearTable
                 averageEarnings: 53_452m, currentPensionValue: 42.52m,
                 source: "SVRechGrV 2027 (BR-Drs. 576/26); Ø Zusatzbeitrag 2,9 %; tariff, allowances and PV "
                     + "childless surcharge still 2026 law until the Einkommensteuerreformgesetz 2027 and the "
-                    + "PNOG are promulgated (BMF 4 Dec 2026: PAP 2026 continues)")
+                    + "PNOG are promulgated (BMF 4 Dec 2026: PAP 2026 continues); pension value 42,52 € is the "
+                    + "one of 1 July 2026 until the Rentenwertbestimmungsverordnung 2027 exists",
+                tariffYear: 2026)
         };
 
         return years.ToDictionary(y => y.Year);
@@ -382,8 +395,10 @@ public static class TaxYearTable
         decimal provisionPhaseIn,
         decimal averageEarnings,
         decimal currentPensionValue,
-        string source) => new(
+        string source,
+        int? tariffYear = null) => new(
             year,
+            tariffYear ?? year,
             tariff,
             Soli,
             soliLimit,

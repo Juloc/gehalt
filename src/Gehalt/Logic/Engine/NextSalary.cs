@@ -10,10 +10,15 @@ public static class NextSalary
     public static DateOnly After(DateOnly today, int payDay)
     {
         if (payDay is < 1 or > 31) throw new ArgumentOutOfRangeException(nameof(payDay));
-        var thisMonth = PayDate(today.Year, today.Month, payDay);
-        if (thisMonth >= today) return thisMonth;
-        var next = new DateOnly(today.Year, today.Month, 1).AddMonths(1);
-        return PayDate(next.Year, next.Month, payDay);
+        // A pay date can move back into the month before (the 1st on a Sunday moves to the Friday before), so the
+        // next month's date may lie before today as well: walk on until one is not passed.
+        var month = new DateOnly(today.Year, today.Month, 1);
+        while (true)
+        {
+            var date = PayDate(month.Year, month.Month, payDay);
+            if (date >= today) return date;
+            month = month.AddMonths(1);
+        }
     }
 
     private static DateOnly PayDate(int year, int month, int payDay)

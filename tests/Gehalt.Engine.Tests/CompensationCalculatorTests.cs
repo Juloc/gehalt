@@ -7,15 +7,19 @@ public sealed class CompensationCalculatorTests
     [Fact]
     public void IncomeTax2026_UsesTaxFreeAllowance()
     {
-        Assert.Equal(0m, GermanCompensationCalculator.IncomeTaxCurrentYear(12_348m));
-        Assert.True(GermanCompensationCalculator.IncomeTaxCurrentYear(12_349m) > 0m);
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_348m, 2026));
+        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax is reached 8 euros above the
+        // allowance (y = 0,0008: (914,51 y + 1.400) y = 1,12); 7 euros above still give 0,98 -> 0.
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(12_355m, 2026));
+        Assert.True(GermanCompensationCalculator.IncomeTax(12_356m, 2026) > 0m);
     }
 
     [Fact]
     public void IncomeTax2026_Uses42PercentZoneFormula()
     {
-        var tax = GermanCompensationCalculator.IncomeTaxCurrentYear(100_000m);
-        Assert.Equal(30_864.37m, tax);
+        // 0,42 × 100.000 − 11.135,63 = 30.864,37 -> rounded down to the full euro (§32a Abs. 1 Satz 6 EStG).
+        var tax = GermanCompensationCalculator.IncomeTax(100_000m, 2026);
+        Assert.Equal(30_864m, tax);
     }
 
     [Fact]
@@ -29,10 +33,11 @@ public sealed class CompensationCalculatorTests
             HealthInsuranceAdditionalRatePercent = 2.5m
         };
 
-        var tax = GermanCompensationCalculator.WageTaxCurrentYear(60_000m, profile);
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile with { TaxYear = 2026 });
 
         // BMF PAP 2026 reference: RE4=500000 cents/month, STKL=1, KVZ=2.50, PVZ=1
-        // => Lohnsteuer 785.83 EUR/month. The annualized planning path rounds to 785.84 EUR/month.
+        // => Lohnsteuer 785.83 EUR/month; the annual tax is rounded down to the full euro: 9.430 EUR = 785.83 /12.
+        Assert.Equal(9_430m, tax.EstimatedIncomeTaxAnnual);
         Assert.InRange(tax.EstimatedIncomeTaxAnnual / 12m, 785.83m, 785.84m);
     }
 
@@ -538,11 +543,11 @@ public sealed class CompensationCalculatorTests
     [Theory]
     // §32a EStG proportional ("42 %") zone: 0,42 × 60.000 − Subtrahend of the respective year. These are the
     // statutory amounts an official Einkommensteuer table shows for a taxable income of 60.000 €.
-    [InlineData(2018, 16_578.25)]
-    [InlineData(2019, 16_419.10)]
-    [InlineData(2020, 16_236.26)]
-    [InlineData(2021, 16_063.37)]
-    [InlineData(2022, 15_863.55)]
+    [InlineData(2018, 16_578)]
+    [InlineData(2019, 16_419)]
+    [InlineData(2020, 16_236)]
+    [InlineData(2021, 16_063)]
+    [InlineData(2022, 15_863)]
     public void IncomeTax_MatchesTheStatutoryTariffOfTheYear(int year, double expected)
     {
         Assert.Equal((decimal)expected, GermanCompensationCalculator.IncomeTax(60_000m, year));
@@ -561,7 +566,10 @@ public sealed class CompensationCalculatorTests
     public void Grundfreibetrag_IsTaxFreeAndTheNextEuroIsTaxed(int year, int basicAllowance)
     {
         Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(basicAllowance, year));
-        Assert.True(GermanCompensationCalculator.IncomeTax(basicAllowance + 1m, year) > 0m);
+        // The tax is floored to the full euro (DECISIONS 24): the first euro of tax starts 8 euros above the
+        // allowance ((factor y + 1.400) y >= 1 at y = 0,0008), so the next euro alone is still 0.
+        Assert.Equal(0m, GermanCompensationCalculator.IncomeTax(basicAllowance + 1m, year));
+        Assert.True(GermanCompensationCalculator.IncomeTax(basicAllowance + 8m, year) > 0m);
     }
 
     [Fact]
@@ -573,10 +581,11 @@ public sealed class CompensationCalculatorTests
         {
             var t = TaxYearTable.Get(year).IncomeTax;
 
-            Assert.InRange(Math.Abs(t.Tax(t.Zone2Upper) - t.Zone3Base), 0m, 0.20m);
+            // the tariff rounds down to the full euro, so a boundary can differ from the unrounded constant by < 1 EUR
+            Assert.InRange(Math.Abs(t.Tax(t.Zone2Upper) - t.Zone3Base), 0m, 1.20m);
             Assert.InRange(
                 Math.Abs(t.Tax(t.Zone3Upper) - (t.Zone4Rate * t.Zone3Upper - t.Zone4Subtrahend)),
-                0m, 2m);
+                0m, 3m);
             Assert.InRange(
                 Math.Abs((t.Zone4Rate * t.Zone4Upper - t.Zone4Subtrahend)
                     - (t.Zone5Rate * t.Zone4Upper - t.Zone5Subtrahend)),
@@ -608,10 +617,11 @@ public sealed class CompensationCalculatorTests
 
     [Theory]
     // Pinned so a historical snapshot can never silently move when a new tax year is seeded.
-    [InlineData(2018, 34_802.43, 12_573.23)]
-    [InlineData(2019, 35_477.03, 11_924.74)]
-    [InlineData(2023, 37_108.91, 12_614.33)]
-    [InlineData(2026, 37_798.27, 12_690.00)]
+    // values after the full-euro floor of §32a (DECISIONS 24); before: 2018 34_802.43, 2019 35_477.03, 2023 37_108.91, 2026 37_798.27
+    [InlineData(2018, 34_803.33, 12_573.23)]
+    [InlineData(2019, 35_477.57, 11_924.74)]
+    [InlineData(2023, 37_109.67, 12_614.33)]
+    [InlineData(2026, 37_799.00, 12_690.00)]
     public void HistoricalSnapshot_StaysPinnedToItsOwnYear(int year, double expectedNet, double expectedSocial)
     {
         var result = GermanCompensationCalculator.Calculate(BasicProfile(60_000m) with { TaxYear = year });
@@ -1025,6 +1035,160 @@ public sealed class CompensationCalculatorTests
 
     private static string Serialize(CompensationCalculationResult result) =>
         System.Text.Json.JsonSerializer.Serialize(result);
+
+    // Finding 1 (engine tax review 2026-12-13). §3 Abs. 3 SolzG 1995 as changed by Art. 3 SteFeG (BGBl. 2024 I Nr. 449,
+    // BT-Drs. 20/12778): Freigrenze 19.950 EUR for 2025 (20.350 EUR from 2026). Class I, 2025, BW, no church, childless,
+    // Zusatzbeitrag 2,5 %, gross 90.000: taxable income 73.319, wage tax 19.882 (under 19.950) -> Soli 0.
+    // Fails without the fix: the row held 19.450, so Soli was 0,119 * (19.882 - 19.450) = 51,42 EUR.
+    [Fact]
+    public void Soli2025_WageTaxBelow19950_IsExempt()
+    {
+        var profile = new CompensationProfileInput(
+            Name: "Soli2025", AnnualGross: 90_000m, StateCode: "BW", TaxClass: 1, TaxYear: 2025,
+            ChildlessCareSurcharge: true, HealthInsuranceAdditionalRatePercent: 2.5m);
+
+        var tax = GermanCompensationCalculator.WageTax(90_000m, profile);
+
+        // The engine keeps the cents of the Vorsorgepauschale (73.319,03); the tariff uses the full euro below it.
+        // Whether the PAP rounds the Vorsorgepauschale up to the full euro is an open follow-up (docs/STATE.md).
+        Assert.Equal(73_319m, Math.Floor(tax.EstimatedTaxableIncomeAnnual));
+        Assert.InRange(tax.EstimatedIncomeTaxAnnual, 19_882m, 19_882.06m);
+        Assert.Equal(0m, tax.EstimatedSolidaritySurchargeAnnual);
+    }
+
+    // Finding 4. §32a Abs. 1 Satz 6 EStG: "Der sich ergebende Steuerbetrag ist auf den nächsten vollen Euro-Betrag
+    // abzurunden." 2026, 40.000: z = 2,2201, (173,10 z + 2.397) z + 1.034,87 = 7.209,63 -> 7.209.
+    // Fails without the fix: the tariff rounded to cents and returned 7.209,63 and 30.864,37.
+    [Theory]
+    [InlineData(40_000, 7_209)]
+    [InlineData(100_000, 30_864)]
+    public void IncomeTax_IsRoundedDownToTheFullEuro(int income, int expected)
+    {
+        Assert.Equal((decimal)expected, GermanCompensationCalculator.IncomeTax(income, 2026));
+    }
+
+    // Finding 5. §39b Abs. 2 Satz 5 Nr. 2 EStG: Sonderausgaben-Pauschbetrag "(§ 10c Satz 1)" in classes I to V, i.e. 36 EUR;
+    // the doubling of §10c Satz 2 is not named. Same profile in class I and III -> the same taxable income.
+    // Fails without the fix: class III deducted 72 EUR, so its taxable income was 36 EUR lower.
+    [Fact]
+    public void ClassIii_UsesTheSingleSpecialExpenseLumpSum()
+    {
+        var one = GermanCompensationCalculator.WageTax(60_000m, BasicProfile(60_000m) with { TaxClass = 1, TaxYear = 2026 });
+        var three = GermanCompensationCalculator.WageTax(60_000m, BasicProfile(60_000m) with { TaxClass = 3, TaxYear = 2026 });
+
+        Assert.Equal(one.EstimatedTaxableIncomeAnnual, three.EstimatedTaxableIncomeAnnual);
+    }
+
+    // Finding 3. §51a Abs. 2a EStG / PAP MZTABFB: class IV takes half of the 2026 allowance (9.756 / 2 = 4.878) per
+    // child unit, classes V and VI none. 2026, NW (9 %), class IV, units 1,0: church tax = 9 % x tax(taxable - 4.878);
+    // for taxable income 60.000 that is 9 % x tax(55.122) = 9 % x 12.392 = 1.115,28 (the church base is the tax after the allowance).
+    // Fails without the fix: the full 9.756 was deducted (tax(50.244) = 10.634), church tax 957,06 for 60.000.
+    [Fact]
+    public void ChildAllowanceUnits_ClassIv_DeductsHalfTheAllowanceForChurchTax()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxClass = 4, StateCode = "NW", ChurchTax = true, ChildAllowanceUnits = 1.0m, TaxYear = 2026
+        };
+
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile);
+
+        var expected = Math.Round(
+            0.09m * GermanCompensationCalculator.IncomeTax(tax.EstimatedTaxableIncomeAnnual - 4_878m, 2026),
+            2, MidpointRounding.AwayFromZero);
+        Assert.Equal(expected, tax.EstimatedChurchTaxAnnual);
+    }
+
+    // Finding 3, class V: no child allowance at all, so the church tax is 9 % of the wage tax itself.
+    // Fails without the fix: units 1,0 deducted 9.756 from the base of the church tax.
+    [Fact]
+    public void ChildAllowanceUnits_ClassV_DeductsNothing()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxClass = 5, StateCode = "NW", ChurchTax = true, ChildAllowanceUnits = 1.0m, TaxYear = 2026
+        };
+
+        var tax = GermanCompensationCalculator.WageTax(60_000m, profile);
+
+        Assert.Equal(
+            Math.Round(0.09m * tax.EstimatedIncomeTaxAnnual, 2, MidpointRounding.AwayFromZero),
+            tax.EstimatedChurchTaxAnnual);
+    }
+
+    // Finding 2. §3 Nr. 63 EStG (8 %) and §1 Abs. 1 Nr. 9 SvEV (4 %) cover employer plus employee contributions, the
+    // employer's first. 2027 ceiling 106.200: limits 8.496 / 4.248. Employer 400 + employee 400 per month = 4.800 each:
+    // employee tax-free 8.496 - 4.800 = 3.696; employee SV-free max(0, 4.248 - 4.800) = 0; the employer's part
+    // 4.800 - 4.248 = 552 is SV-liable. SV base 60.000 + 552 = 60.552, pension 9,3 % = 5.631,34.
+    // Fails without the fix: the employee's 4.248 counted as SV-free (base 55.752, pension 5.184,94).
+    [Fact]
+    public void Bav_LimitsCoverTheEmployersContributionFirst()
+    {
+        var profile = BasicProfile(60_000m) with
+        {
+            TaxYear = 2027,
+            OccupationalPension = new OccupationalPensionInput(
+                EmployeeContributionMonthly: 400m, EmployerContributionMonthly: 400m)
+        };
+
+        var result = GermanCompensationCalculator.Calculate(profile);
+
+        Assert.Equal(3_696m, result.OccupationalPension.TaxExemptEmployeeContributionAnnual);
+        Assert.Equal(0m, result.OccupationalPension.SocialInsuranceExemptEmployeeContributionAnnual);
+        Assert.Equal(5_631.34m, result.SocialInsurance.PensionAnnual);
+    }
+
+    // Finding 7. The 2027 row keeps the 2026 tariff on purpose (DECISIONS 15), so its source text must say PAP 2026.
+    // Fails without the fix: the text was built from the row's year and printed "BMF PAP 2027 / EStG §32a 2027".
+    [Theory]
+    [InlineData(2027, "PAP 2026")]
+    [InlineData(2026, "PAP 2026")]
+    [InlineData(2025, "PAP 2025")]
+    public void TaxSource_NamesTheYearOfTheTariffReallyUsed(int taxYear, string expected)
+    {
+        var result = GermanCompensationCalculator.Calculate(BasicProfile(60_000m) with { TaxYear = taxYear });
+
+        Assert.Contains(expected, result.Assumptions.TaxSource);
+        if (taxYear == 2027) Assert.DoesNotContain("PAP 2027", result.Assumptions.TaxSource);
+    }
+
+    private static CompensationProfileInput LowWage(int year, decimal additionalPercent) => new(
+        Name: "LowWage", AnnualGross: 17_000m, StateCode: "BW", TaxClass: 1, TaxYear: year,
+        ChildlessCareSurcharge: true, HealthInsuranceAdditionalRatePercent: additionalPercent);
+
+    // Finding 10, up to 2025. Mindestvorsorgepauschale: min(12 % of 17.000 = 2.040, 1.900) = 1.900 for health and care.
+    // 2025, class I, childless, Zusatzbeitrag 2,5 %: KV+PV 17.000 x (0,0825 + 0,024) = 1.810,50 < 1.900, RV 17.000 x 9,3 % = 1.581.
+    // Taxable income 17.000 - 1.230 - 36 - 1.581 - 1.900 = 12.253. Fails without the fix: 12.342,50.
+    [Fact]
+    public void Vorsorgepauschale2025_LowWageGetsTheMinimum()
+    {
+        var tax = GermanCompensationCalculator.WageTax(17_000m, LowWage(2025, 2.5m));
+
+        Assert.Equal(12_253m, tax.EstimatedTaxableIncomeAnnual);
+    }
+
+    // Finding 10, from 2026 (§39b Abs. 2 Satz 5 Nr. 3 e): KV+PV 17.000 x (0,0845 + 0,024) = 1.844,50; the AV part
+    // 17.000 x 1,3 % = 221 counts only up to 1.900 - 1.844,50 = 55,50 -> 1.900. Taxable income 12.253.
+    // Fails without the fix: 12.308,50 (AV part not modelled).
+    [Fact]
+    public void Vorsorgepauschale2026_UnemploymentPartCountsUpToTheCap()
+    {
+        var tax = GermanCompensationCalculator.WageTax(17_000m, LowWage(2026, 2.9m));
+
+        Assert.Equal(12_253m, tax.EstimatedTaxableIncomeAnnual);
+    }
+
+    // Finding 12: the cap is pinned by its value, not only by "a cap exists". Employee pension share 9,3 % of the
+    // ceiling: 2027 106.200 x 0,093 = 9.876,60; 2026 101.400 x 0,093 = 9.430,20.
+    [Theory]
+    [InlineData(2027, 9_876.60)]
+    [InlineData(2026, 9_430.20)]
+    public void PensionContribution_IsCappedAtTheCeilingValueOfTheYear(int year, double expected)
+    {
+        var result = GermanCompensationCalculator.Calculate(BasicProfile(250_000m) with { TaxYear = year });
+
+        Assert.Equal((decimal)expected, result.SocialInsurance.PensionAnnual);
+    }
 
     private static CompensationProfileInput BasicProfile(decimal annualGross) => new(
         Name: "Current",

@@ -18,6 +18,10 @@ public static class GermanCompensationCalculator
     public const decimal BavTaxFreeLimit = PensionUnemploymentContributionCeiling * 0.08m;
     public const decimal BavSocialFreeLimit = PensionUnemploymentContributionCeiling * 0.04m;
 
+    // The newest seeded row, NOT the year of today: the engine has no clock. A profile without TaxYear takes the
+    // newest row (TaxYearTable.Get(null)), which changes when a row is merged, not on 1 January, and reports it as
+    // requested, so nothing flags it. Every caller (page, service, JobRadCalculator) must set TaxYear to the year of
+    // today itself and never leave it empty (DECISIONS 29).
     public const int CurrentTaxYear = 2027;
 
     public static CompensationCalculationResult Calculate(CompensationProfileInput input)
@@ -104,8 +108,10 @@ public static class GermanCompensationCalculator
             // §3 Nr. 63 EStG / §1 SvEV limits are annual amounts that monthly payroll applies as 1/12 per
             // month, so a partial year gets its proportional share of them — the same pro-rating the payroll
             // base below uses.
-            RoundMoney(Math.Min(bavEmployeeAnnual, year.BavTaxFreeLimit * employmentShare)),
-            RoundMoney(Math.Min(bavEmployeeAnnual, year.BavSocialFreeLimit * employmentShare)),
+            // The limits cover the employer's contribution first (§3 Nr. 63 EStG "insgesamt", §1 Abs. 1 Nr. 9 SvEV
+            // "insgesamt"), the employee's part gets what is left.
+            RoundMoney(Math.Min(bavEmployeeAnnual, Math.Max(0m, year.BavTaxFreeLimit * employmentShare - bavEmployerAnnual))),
+            RoundMoney(Math.Min(bavEmployeeAnnual, Math.Max(0m, year.BavSocialFreeLimit * employmentShare - bavEmployerAnnual))),
             RoundMoney(netSacrifice),
             RoundMoney(totalInvested),
             netSacrifice <= 0m ? 0m : Math.Round(totalInvested / netSacrifice, 3),
@@ -187,19 +193,23 @@ public static class GermanCompensationCalculator
         Validate(input);
         var gross = Math.Max(0m, annualTaxableGross);
         var employeeLump = input.TaxClass == 6 ? 0m : year.EmployeeLumpSum;
-        var specialExpense = input.TaxClass switch
-        {
-            6 => 0m,
-            3 => year.SpecialExpenseLumpSum * 2m,
-            _ => year.SpecialExpenseLumpSum
-        };
+        // §39b Abs. 2 Satz 5 Nr. 2 EStG names only §10c Satz 1 (36 EUR) for classes I to V; the doubling in §10c
+        // Satz 2 is not named, so class III gets the same single lump sum (PAP: SAP = 36).
+        var specialExpense = input.TaxClass == 6 ? 0m : year.SpecialExpenseLumpSum;
         var singleParent = input.TaxClass == 2 ? year.SingleParentRelief : 0m;
         var provisionAllowance = WageTaxProvisionAllowance(gross, input, year);
         var taxableIncome = Math.Max(0m, gross - employeeLump - specialExpense - singleParent - provisionAllowance - Math.Max(0m, input.AnnualTaxAllowance));
 
         var incomeTax = ApplyTaxClass4Factor(WageTaxForClass(taxableIncome, input.TaxClass, year), input);
+        // §51a Abs. 2a EStG / PAP MZTABFB: per child unit the full Kinderfreibetrag plus BEA in classes I-III, half in
+        // class IV, none in V and VI - the same per-class amount whether the units come from ELStAM or are counted.
         var childAllowance = input.ChildAllowanceUnits is >= 0m
-            ? input.ChildAllowanceUnits.Value * year.ChildAllowanceFull
+            ? input.ChildAllowanceUnits.Value * (input.TaxClass switch
+            {
+                1 or 2 or 3 => year.ChildAllowanceFull,
+                4 => year.ChildAllowanceHalf,
+                _ => 0m
+            })
             : input.TaxClass switch
             {
                 3 => Math.Max(0, input.ChildrenUnder25) * year.ChildAllowanceFull,
@@ -291,8 +301,15 @@ public static class GermanCompensationCalculator
         var carTaxable = CompanyCarTaxableBenefitAnnual(car);
         var otherTaxableBenefits = benefits.Sum(b => Math.Max(0m, b.TaxableBenefitMonthly) * 12m);
         var bavEmployee = Math.Max(0m, pension.EmployeeContributionMonthly * 12m);
-        var taxExemptBav = Math.Min(bavEmployee, year.BavTaxFreeLimit);
-        var socialExemptBav = Math.Min(bavEmployee, year.BavSocialFreeLimit);
+        // The 8 % (§3 Nr. 63 EStG) and 4 % (§1 Abs. 1 Nr. 9 SvEV) limits cover employer and employee contributions
+        // together, the employer's first (BMF 12 Aug 2021): the employee's part is free only up to what is left, and
+        // the employer's part above a limit is taxable / SV-liable. Valid for Direktversicherung, Pensionskasse and
+        // Pensionsfonds; a Direktzusage cannot be told apart here.
+        var bavEmployer = Math.Max(0m, pension.EmployerContributionMonthly * 12m);
+        var taxExemptBav = Math.Min(bavEmployee, Math.Max(0m, year.BavTaxFreeLimit - bavEmployer));
+        var socialExemptBav = Math.Min(bavEmployee, Math.Max(0m, year.BavSocialFreeLimit - bavEmployer));
+        var employerBavTaxable = Math.Max(0m, bavEmployer - year.BavTaxFreeLimit);
+        var employerBavSocial = Math.Max(0m, bavEmployer - year.BavSocialFreeLimit);
 
         // One-off special payments for the year (Weihnachtsgeld, Corona-Prämie, …). Each can be independently
         // tax-free and/or SV-free, so a tax- and SV-free payment reaches net in full while a normal one is
@@ -303,8 +320,8 @@ public static class GermanCompensationCalculator
         var oneOffTaxable = oneOff.Where(p => p.Taxable).Sum(p => Math.Max(0m, p.Amount));
         var oneOffSocial = oneOff.Where(p => p.SocialInsuranceLiable).Sum(p => Math.Max(0m, p.Amount));
 
-        var recurringTaxBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - taxExemptBav);
-        var recurringSocialBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - socialExemptBav);
+        var recurringTaxBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - taxExemptBav) + employerBavTaxable;
+        var recurringSocialBase = Math.Max(0m, cashGross + carTaxable + otherTaxableBenefits - socialExemptBav) + employerBavSocial;
 
         // Social insurance is linear up to the Beitragsbemessungsgrenze, and payroll applies that ceiling per
         // month (1/12 of the annual BBG). Scaling base AND ceiling by the same share therefore reproduces
@@ -404,13 +421,29 @@ public static class GermanCompensationCalculator
         // The profile's own calendar year, not the (clamped) tariff year, so a period is always judged against
         // the year it belongs to.
         var calendarYear = input.TaxYear ?? year.Year;
+        return Math.Clamp(MonthFractions(input, calendarYear).Sum(), 0m, 12m);
+    }
+
+    /// <summary>
+    /// How much of each month of <paramref name="calendarYear"/> the employment covers: 1 for a whole month, a
+    /// fraction of 30 days for a part, 0 outside the period. The one place that counts it: the employed months of
+    /// the calculation are the sum of it and <see cref="MonthFigures"/> spreads the year over it.
+    /// </summary>
+    public static decimal[] MonthFractions(CompensationProfileInput input, int calendarYear)
+    {
+        var fractions = new decimal[12];
+        if (input.EmploymentStart is null && input.EmploymentEnd is null)
+        {
+            Array.Fill(fractions, 1m);
+            return fractions;
+        }
+
         var yearStart = new DateOnly(calendarYear, 1, 1);
         var yearEnd = new DateOnly(calendarYear, 12, 31);
         var from = input.EmploymentStart is { } start && start > yearStart ? start : yearStart;
         var to = input.EmploymentEnd is { } end && end < yearEnd ? end : yearEnd;
-        if (to < from) return 0m;
+        if (to < from) return fractions;
 
-        var total = 0m;
         for (var month = 1; month <= 12; month++)
         {
             var monthStart = new DateOnly(calendarYear, month, 1);
@@ -421,9 +454,9 @@ public static class GermanCompensationCalculator
             var firstDay = Math.Min(first.Day, 30);
             var lastDay = last == monthEnd ? 30 : Math.Min(last.Day, 30);
             var days = Math.Clamp(lastDay - firstDay + 1, 0, 30);
-            total += days == 30 ? 1m : days / 30m;
+            fractions[month - 1] = days == 30 ? 1m : days / 30m;
         }
-        return Math.Clamp(total, 0m, 12m);
+        return fractions;
     }
 
     private static decimal ApplyTaxClass4Factor(decimal tax, CompensationProfileInput input)
@@ -487,7 +520,21 @@ public static class GermanCompensationCalculator
         // plus the employee's share of the fund-specific additional contribution.
         var healthRate = year.HealthReducedEmployeeRate + AdditionalHealthEmployeeRate(input, year);
         var careRate = CareEmployeeRate(input, year);
-        return pension + healthCareBase * (healthRate + careRate);
+        var healthCare = healthCareBase * (healthRate + careRate);
+        if (year.Year <= 2025)
+        {
+            // Mindestvorsorgepauschale (§39b Abs. 2 Satz 5 Nr. 3 EStG up to 2025, PAP MVSP): at least 12 % of the wage,
+            // at most 1.900 EUR (class III 3.000 EUR) for the health and care part.
+            healthCare = Math.Max(healthCare, Math.Min(Math.Max(0m, annualGross) * 0.12m, input.TaxClass == 3 ? 3_000m : 1_900m));
+        }
+        else if (input.TaxClass != 6 && input.UnemploymentInsuranceEnabled != false)
+        {
+            // From 2026 (§39b Abs. 2 Satz 5 Nr. 3 Buchstabe e): the unemployment-insurance part counts as far as it
+            // stays, together with the health and care parts, within 1.900 EUR.
+            healthCare += Math.Max(0m, Math.Min(pensionBase * year.UnemploymentEmployeeRate, 1_900m - healthCare));
+        }
+
+        return pension + healthCare;
     }
 
     /// <param name="monthsPaid">Paid months of the year (12 = full year). The Beitragsbemessungsgrenze is a
@@ -592,7 +639,7 @@ public static class GermanCompensationCalculator
     private static CompensationAssumptions Assumptions(TaxYearParameters year) => new(
         year.Year,
         "tax-class-aware annualized wage-tax planning estimate",
-        $"BMF PAP {year.Year} / EStG §32a {year.Year}; tax classes 1-6, tax-class-IV factor and statutory-insurance Vorsorgepauschale modeled locally",
+        $"BMF PAP {year.TariffYear} / EStG §32a {year.TariffYear}; tax classes 1-6, tax-class-IV factor and statutory-insurance Vorsorgepauschale modeled locally",
         $"BMAS/BMG/BA {year.Year} contribution rates and ceilings ({year.SourceNote})",
         InflationIndex.Source,
         InflationIndex.DataAsOf,

@@ -40,6 +40,16 @@ public sealed class NextSalaryTests
         // pay day 27 is Sunday 2026-12-27 -> Friday the 25th; on Saturday the 26th it is over
         Assert.Equal(new DateOnly(2027, 1, 27), NextSalary.After(new DateOnly(2026, 12, 26), 27));
 
+    // Pay day 1 with 1 August 2027 on a Sunday: August's date moves to Friday 30 July. On Saturday 31 July that date has
+    // passed too, so the answer is 1 September 2027 (a Wednesday). Fails without the fix: it returned 2027-07-30, before today.
+    [Fact]
+    public void A_date_moved_back_into_the_past_is_skipped() =>
+        Assert.Equal(new DateOnly(2027, 9, 1), NextSalary.After(new DateOnly(2027, 7, 31), 1));
+
+    [Fact]
+    public void A_date_moved_back_to_today_counts_as_not_passed() =>
+        Assert.Equal(new DateOnly(2027, 7, 30), NextSalary.After(new DateOnly(2027, 7, 30), 1));
+
     [Fact]
     public void A_pay_day_outside_1_to_31_is_refused()
     {

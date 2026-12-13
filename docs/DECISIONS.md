@@ -25,3 +25,9 @@ One sentence each, with its reason. The scope decisions of the owner are in [SCO
 21. (2026-12-13) A retirement date less than a whole month ahead is projected with the balance unchanged and only a date that is today or past is "already due", where FullWorth blocked every contract in its last part month, because the date had not come.
 22. (2026-12-13) A paid-up contract takes no contribution in a projection whatever its contribution rows say, where FullWorth left it to the rows being closed, because the status and the rows are independent fields and nothing closes the row.
 23. (2026-12-13) When the same money and costs leave the capital equal but the annuity differs, the cause is the guarantee, where FullWorth said "none", because a contract without an annuity factor adds capital but no annuity.
+24. (2026-12-13) Income tax is rounded down to the full euro, not to cents, because §32a Abs. 1 Satz 6 EStG and the PAP say so.
+25. (2026-12-13) Tax class III gets the single Sonderausgaben-Pauschbetrag of 36 €, not 72 €, because §39b Abs. 2 Satz 5 Nr. 2 EStG names only §10c Satz 1.
+26. (2026-12-13) Child allowance units count the full allowance in classes I-III, half in class IV and nothing in V and VI, because §51a Abs. 2a EStG and the PAP (MZTABFB) do.
+27. (2026-12-13) The bAV limits (8 % and 4 % of the pension ceiling) cover the employer's and the employee's contributions together, the employer's first, because §3 Nr. 63 EStG and §1 Abs. 1 Nr. 9 SvEV say "insgesamt".
+28. (2026-12-13) The Vorsorgepauschale has the 12 % minimum (cap 1,900 €, class III 3,000 €) up to 2025 and the unemployment part within the 1,900 € cap from 2026, because §39b Abs. 2 Satz 5 Nr. 3 EStG gives both.
+29. (2026-12-13) The engine never fills in an empty tax year from a clock, and the first page or service that calls it sets `TaxYear` to the year of today, because an empty year takes the newest seeded row, which can be next year's.
