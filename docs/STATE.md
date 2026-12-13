@@ -2,19 +2,27 @@
 
 Short hand-over page. History goes to `docs/history/`.
 
-**PAUSED (2026-12-12, the owner's decision: Finance and the like wait while JulOS, the main apps, To-Do and Calendar come first).** Go on only when the owner or the JulOS chief says so.
+**Active again (2026-12-13, owner: full speed, correct before fast, no stopgaps).** 1.0 = milestones 1, 2, 3 and 6; 4 and 5 in 1.1 ([SCOPE.md](SCOPE.md)). Milestones 1 to 3 may run in parallel.
 
 ## Done
-- Scope agreed ([SCOPE.md](SCOPE.md)); inventory ([INVENTORY.md](INVENTORY.md), [inventory/](inventory/)); architecture ([ARCHITECTURE.md](ARCHITECTURE.md)); decisions ([DECISIONS.md](DECISIONS.md)).
-- App made from base 2.0.0-dev.68; private repo, branches `main` and `dev`.
-- Slice 1a merged: the engine in `src/Gehalt/Logic/Engine`, FullWorth's reference tests, 119 tests green, check green.
+- Scope, inventory, architecture, decisions; slice 1a (engine) on `dev`.
+- Plans: [plans/M1.md](plans/M1.md), [plans/M2.md](plans/M2.md), [plans/M3.md](plans/M3.md).
 
-## Where it stopped
-- **Slice 1b** (data and services, plan exact in [plans/M1.md](plans/M1.md)): branch `m1b-data`, worktree `../gehalt-m1b`, pushed. Only step 1 is done (migrations 003 and 004, `AppAudit`); steps 2 to 8 are open. Not checked yet. To go on: a Sonnet builder with the same brief, starting at step 2.
-- **Page drafts of milestone 1** ([plans/M1-drafts.md](plans/M1-drafts.md)): not started. The UI-Designer chief agreed: a builder adds them to Juloc/ui-designer on branch `gehalt-m1-drafts` from its `origin/dev` in its own worktree (only `designer/src/live/gehalt/` or `mock/gehalt/` and `designer/src/apps/gehalt.json`, never `designer/site`), then tells the UI-Designer chief.
-- **Slice 1d** (tax year 2027): the research of the official 2027 values was stopped before it reported; start it again. Must be in before 1 January 2027, or the app uses the 2026 rules for 2027 and says so (DECISIONS 4).
+## On branches, not merged
+- `tax-2027`: tax year 2027 (SV values 2027 final; tariff, allowances, childless care surcharge still 2026 law, DECISIONS 15). Merge after the combined check.
+- `m1b-data`: slice 1b (services, isolation tests). **Holds the stopgap `AppAudit`** (and `m2a` inherits it): not merged until the base has an app audit.
+- `m2a-documents`: slice 2a (parsers, documents, payslips, contracts). Waits for 1b.
+- `m2b-paperless`: Paperless reader and connection. **Only a template for the base** (owner, 13 Dec: no stopgaps); never merged.
+- Combined check of `tax-2027` + `m1b-data` + `m2a-documents` in worktree `../gehalt-integ` (branch `integ-m1`, not pushed).
+- Page drafts: Juloc/ui-designer branch `gehalt-m1-drafts` (worktree `../ui-designer-gehalt`), being fixed after the chief's review (dark mode, phone tables). Then shown to the owner.
 
-## Open with others
-- Finanzen chief: the pension-value capability and the employee share as a fixed cost (before milestone 5).
-- Base chief: OCR as an optional base module (built by Belege, PdfPig + RapidOcrNet); the Paperless reader (built by Gehalt in milestone 2, shape in ARCHITECTURE 5, incl. paper's needs P6/P7); an app audit table like Finanzen's (C-14); sharing (DATA-03, SEC-03).
-- Owner: the final colour (green is temporary); the benchmarks' licence before milestone 4.
+## Waits for the base (asked the base chief 13 Dec)
+App audit; RowSecret; `Files.SaveAsync`; a public address guard; Paperless reader module; background jobs for apps; text recognition (`ITextReader`, owner: wait, no PDF package). Slices 2b, 2c and 3c wait for these; the plans of M2/M3 must drop their stopgap steps.
+
+## Next
+- Re-plan M2 2b/2c and M3 without stopgaps once the base chief answers; meanwhile M3a/M3b (pension data, projection) if they need none of these parts.
+- After 18 Dec: the 2027 tariff and PNOG, once promulgated.
+
+## Open
+- Finanzen chief: the pension-value capability (1.1).
+- Owner: page drafts and the final colour (from pictures); benchmarks' source (1.1).
