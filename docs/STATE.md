@@ -19,6 +19,6 @@ Short hand-over page. History goes to `docs/history/`.
 
 ## Open
 - Finanzen chief: the pension-value capability (1.1).
-- Owner: choice of the page drafts and the final colour; benchmarks' source (1.1); whether the superseded branch `wip-integ-m1` is deleted.
+- Owner: choice of the page drafts and the final colour; benchmarks' source (1.1); whether the branch `wip-integ-m1` is deleted. Not yet: 14 of its commits are not in dev (13 are on `m2a-documents`, the 14th is its own 2027 commit; dev has 2027 from another one). Once `m2a-documents` is in dev, run `git cherry origin/dev origin/wip-integ-m1` again and tell the coordinator, who asks the owner again.
 - Tax-core follow-up: the engine keeps the cents of the Vorsorgepauschale (taxable income 73,319.03 in the Soli 2025 test, which now compares the full euro); check whether the PAP rounds it up to the full euro and fix the engine if so.
 - Review follow-up: engine-history F15 (two bike-leasing tests still use ranges), F8 (price index values before 2018 and after July 2026, from Destatis).
