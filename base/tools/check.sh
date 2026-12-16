@@ -125,6 +125,7 @@ if [ ${#failed[@]} -eq 0 ]; then
     step "rules index" rules_index
     warn_lines "$logs/index-stale.txt"
     step "sync guard" scripts/test-sync-guard.sh
+    step "lift apps" scripts/test-lift-apps.sh
     step "new app" scripts/test-new-app.sh
     step "migration" scripts/test-migrate.sh
     step "layout check" scripts/test-check-layout.sh
@@ -149,7 +150,8 @@ if [ ${#failed[@]} -eq 0 ]; then
       warn_lines "$logs/walk-faults.txt"
     }
     # in the base repository the walkthrough walks the start app named in scripts/lib.sh (START_APP_DIR)
-    walk "walkthrough"
+    # the start app runs with its desk (--desk-demo) so the behaviours of the desktop wall can keep what they change (decision 737)
+    WALK_APP_ARGS="${WALK_APP_ARGS:---desk-demo}" walk "walkthrough"
   fi
 fi
 
