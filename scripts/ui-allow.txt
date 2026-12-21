@@ -1,0 +1,20 @@
+class	src/Gehalt/Pages/Items/AskPage.cs	form-actions
+class	src/Gehalt/Pages/Items/AskPage.cs	muted
+class	src/Gehalt/Pages/Items/AskPage.cs	notice
+class	src/Gehalt/Pages/Items/AskPage.cs	notice-text
+class	src/Gehalt/Pages/Items/AskPage.cs	pre
+class	src/Gehalt/Pages/Items/AskPage.cs	warn
+class	src/Gehalt/Pages/Items/ItemPage.cs	facts
+class	src/Gehalt/Pages/Items/ItemPage.cs	muted
+class	src/Gehalt/Pages/Items/ItemPage.cs	pre
+class	src/Gehalt/Pages/Items/ItemPanel.cs	facts
+class	src/Gehalt/Pages/Items/ItemPanel.cs	muted
+class	src/Gehalt/Pages/Items/ItemPanel.cs	pre
+class	src/Gehalt/Pages/Items/ItemsImportPage.cs	check
+class	src/Gehalt/Pages/Items/ItemsImportPage.cs	muted
+class	src/Gehalt/Pages/Items/ItemsPage.cs	table-bar-head
+class	src/Gehalt/Pages/Items/ItemsPage.cs	table-foot-row
+class	src/Gehalt/Pages/Items/TimelinePage.cs	mg-split
+class	src/Gehalt/Pages/Items/TimelinePage.cs	mg-sticky
+css	src/Gehalt/Pages/Items/ItemsPage.css	.toolbar
+css	src/Gehalt/Pages/Items/ItemsPage.css	.toolbar form
