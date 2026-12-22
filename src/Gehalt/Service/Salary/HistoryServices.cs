@@ -57,15 +57,17 @@ public sealed class UpdateHistoryEvent(AppAudit audit, TimeProvider time) : Serv
         var (type, title, note, _) = c.In.Clean();
         var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
         if (rows.All(r => r.Id != c.In.Id)) return Error.NotFound();
-        System.Text.Json.Nodes.JsonObject? patch = null;
-        if (SalaryRows.Guard(() => patch = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
-        if (patch is null) return Error.NotFound();
+        HistoryPatchUpdate? update = null;
+        if (SalaryRows.Guard(() => update = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
+        if (update is null) return Error.NotFound();
         var changed = await c.Tx.ExecAsync("""
             update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8,
                 sort_order = coalesce((select max(h.sort_order) + 1 from history_events h where h.user_id = $2 and h.effective_date = $3 and h.id <> $1), 1)
             where id = $1 and user_id = $2
-            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions), time.GetUtcNow());
+            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, update.Patch.ToJsonString(ProfileHistory.JsonOptions), time.GetUtcNow());
         if (changed != 1) return Error.NotFound();
+        if (update.Promotion is { } promotion)
+            await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
         await audit.AddAsync(c.Tx, c.UserId, "history.updated", c.In.Id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
         return new None();
     }
@@ -84,7 +86,7 @@ public sealed class DeleteHistoryEvent(AppAudit audit, TimeProvider time) : Serv
         var promotion = ProfileHistory.PromotionOnDelete(rows, c.UserId, c.In.Id);
         if (await c.Tx.ExecAsync("delete from history_events where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
         if (promotion is not null)
-            await c.Tx.ExecAsync("update history_events set patch = $3::jsonb, updated_at = $4 where id = $1 and user_id = $2", c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
+            await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
         await audit.AddAsync(c.Tx, c.UserId, "history.deleted", c.In.Id, null, c.Ct);
         return new None();
     }

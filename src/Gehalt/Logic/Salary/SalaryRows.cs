@@ -19,6 +19,9 @@ internal static class SalaryRows
 
     public const string OtherIncomeSql = "select id, income_type, label, monthly_amount, valid_from, valid_to, counts_toward_personal_income, note, created_at, updated_at from other_income where user_id = $1 order by valid_from desc, id";
 
+    /// <summary>The row that becomes the baseline gets its full patch.</summary>
+    public const string PromoteSql = "update history_events set patch = $3::jsonb, updated_at = $4 where id = $1 and user_id = $2";
+
     public static RawHistoryRow ReadHistory(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetFieldValue<DateOnly>(1), r.GetInt32(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5),
         JsonNode.Parse(r.GetString(6))!, r.GetFieldValue<DateTimeOffset>(7), r.GetFieldValue<DateTimeOffset>(8));
