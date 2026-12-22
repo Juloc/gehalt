@@ -22,7 +22,7 @@ public sealed class HistoryPage(ReadCareer read) : Page
         page.Title("nav.history");
         if (!_career.HasHistory)
         {
-            page.Add(new EmptyState(Ic.Wallet, "sal.empty", null, _canWrite ? "/history/new" : null, "sal.enter"));
+            page.Add(new EmptyState("wallet", "sal.empty", null, _canWrite ? "/history/new" : null, "sal.enter"));
             return;
         }
 

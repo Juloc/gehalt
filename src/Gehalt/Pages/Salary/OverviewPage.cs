@@ -23,8 +23,8 @@ public sealed class OverviewPage(ReadYearOverview read) : Page
         if (_year.Months.Count == 0)
         {
             page.Add(_year.HasHistory
-                ? new EmptyState(Ic.Wallet, "sal.no_months")
-                : new EmptyState(Ic.Wallet, "sal.empty", null, _canWrite ? "/history/new" : null, "sal.enter"));
+                ? new EmptyState("wallet", "sal.no_months")
+                : new EmptyState("wallet", "sal.empty", null, _canWrite ? "/history/new" : null, "sal.enter"));
         }
         else
         {
