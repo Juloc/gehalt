@@ -1,7 +1,11 @@
 namespace Gehalt.Engine;
 
-/// <summary>One month of a year: what was paid gross and what was left net.</summary>
-public sealed record MonthFigure(int Month, decimal Gross, decimal Net);
+/// <summary>
+/// One month of a year: what was paid gross, what went off and what was left net. Gross minus <paramref name="Taxes"/>, <paramref name="SocialInsurance"/>, <paramref name="Pension"/> (the own part of the occupational
+/// pension) and <paramref name="Other"/> (own cost of a company car or a benefit) is Net to the cent. The last four are the special payments inside the gross.
+/// </summary>
+public sealed record MonthFigure(int Month, decimal Gross, decimal Net, decimal Taxes, decimal SocialInsurance, decimal Pension, decimal Other,
+    decimal Thirteenth, decimal Fourteenth, decimal Bonus, decimal OneOff);
 
 /// <summary>
 /// The twelve months of one year, from ONE <see cref="GermanCompensationCalculator.Calculate"/> of that year.
@@ -49,14 +53,21 @@ public static class MonthFigures
             regularNet[m] = Round(result.EstimatedCashNetMonthly * fractions[m]);
         }
 
-        if (payments >= 13) special[MonthIndex(input.ThirteenthSalaryMonth, 11)] += Round(monthlyGross * share);
-        if (payments >= 14) special[MonthIndex(input.FourteenthSalaryMonth, 6)] += Round(monthlyGross * share);
-        if (input.AnnualBonus > 0m) special[MonthIndex(input.BonusMonth, 3)] += Round(input.AnnualBonus * share);
+        var thirteenth = new decimal[12];
+        var fourteenth = new decimal[12];
+        var bonus = new decimal[12];
+        var oneOffs = new decimal[12];
+        if (payments >= 13) thirteenth[MonthIndex(input.ThirteenthSalaryMonth, 11)] = Round(monthlyGross * share);
+        if (payments >= 14) fourteenth[MonthIndex(input.FourteenthSalaryMonth, 6)] = Round(monthlyGross * share);
+        if (input.AnnualBonus > 0m) bonus[MonthIndex(input.BonusMonth, 3)] = Round(input.AnnualBonus * share);
+        for (var m = 0; m < 12; m++) special[m] = thirteenth[m] + fourteenth[m] + bonus[m];
         var oneOffTotal = 0m;
         foreach (var payment in input.OneOffPayments ?? [])
         {
             var amount = Math.Max(0m, payment.Amount);
-            special[payment.Month is >= 1 and <= 12 ? payment.Month - 1 : 11] += Round(amount);
+            var index = payment.Month is >= 1 and <= 12 ? payment.Month - 1 : 11;
+            special[index] += Round(amount);
+            oneOffs[index] += Round(amount);
             oneOffTotal += amount;
         }
 
@@ -81,8 +92,42 @@ public static class MonthFigures
             regularNet[(lastPaid >= 0 ? lastPaid : 11)] += netRest;
         }
 
+        // the deductions: a regular month's own, the rest of the year's on the special months (without one, on the last paid month), and the social insurance is what is left, so a month always adds up
+        var regular = GermanCompensationCalculator.RegularMonthDeductions(input);
+        var taxes = new decimal[12];
+        var pension = new decimal[12];
+        var other = new decimal[12];
+        for (var m = 0; m < 12; m++)
+        {
+            taxes[m] = Round(regular.Taxes * fractions[m]);
+            pension[m] = Round(regular.Pension * fractions[m]);
+            other[m] = Round(regular.Other * fractions[m]);
+        }
+
+        var rest = lastPaid >= 0 ? lastPaid : 11;
+        var taxRest = result.Taxes.EstimatedIncomeTaxAnnual + result.Taxes.EstimatedSolidaritySurchargeAnnual + result.Taxes.EstimatedChurchTaxAnnual - taxes.Sum();
+        if (lastSpecial >= 0 && specialGross != 0m)
+        {
+            var given = 0m;
+            for (var m = 0; m < 12; m++)
+            {
+                var part = m == lastSpecial ? 0m : Round(taxRest * special[m] / specialGross);
+                taxes[m] += part;
+                given += part;
+            }
+            taxes[lastSpecial] += taxRest - given;
+        }
+        else taxes[rest] += taxRest;
+        pension[rest] += result.OccupationalPension.EmployeeContributionAnnual - pension.Sum();
+        other[rest] += result.CompanyCar.EmployeeContributionAnnual + result.Benefits.Sum(b => b.EmployeeCostAnnual) - other.Sum();
+
         return Enumerable.Range(0, 12)
-            .Select(m => new MonthFigure(m + 1, regularGross[m] + special[m], regularNet[m] + specialNet[m]))
+            .Select(m =>
+            {
+                var gross = regularGross[m] + special[m];
+                var net = regularNet[m] + specialNet[m];
+                return new MonthFigure(m + 1, gross, net, taxes[m], gross - taxes[m] - pension[m] - other[m] - net, pension[m], other[m], thirteenth[m], fourteenth[m], bonus[m], oneOffs[m]);
+            })
             .ToArray();
     }
 

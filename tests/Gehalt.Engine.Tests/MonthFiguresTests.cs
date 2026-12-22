@@ -20,6 +20,26 @@ public sealed class MonthFiguresTests
         Assert.Equal(Enumerable.Range(1, 12), months.Select(x => x.Month));
         Assert.Equal(result.CashGrossAnnual + oneOffs, months.Sum(x => x.Gross));
         Assert.Equal(result.EstimatedCashNetAnnual, months.Sum(x => x.Net));
+        // every month: gross minus what goes off is the net, and the deductions of the year are the engine's
+        Assert.All(months, m => Assert.Equal(m.Net, m.Gross - m.Taxes - m.SocialInsurance - m.Pension - m.Other));
+        Assert.Equal(result.Taxes.EstimatedIncomeTaxAnnual + result.Taxes.EstimatedSolidaritySurchargeAnnual + result.Taxes.EstimatedChurchTaxAnnual, months.Sum(x => x.Taxes));
+        Assert.Equal(result.OccupationalPension.EmployeeContributionAnnual, months.Sum(x => x.Pension));
+        Assert.InRange(months.Sum(x => x.SocialInsurance) - result.SocialInsurance.TotalAnnual, -0.05m, 0.05m);
+    }
+
+    [Fact]
+    public void Pension_and_the_own_cost_of_a_car_are_deductions_of_each_month()
+    {
+        var profile = Profile(payments: 13, bonus: 2_000m) with
+        {
+            ChurchTax = true,
+            OccupationalPension = new OccupationalPensionInput(100m, 20m),
+            CompanyCar = new CompanyCarInput(true, ListPrice: 40_000m, EmployeeContributionMonthly: 50m),
+        };
+        var months = MonthFigures.For(profile, 2026);
+
+        Assert.All(months, m => { Assert.Equal(100m, m.Pension); Assert.Equal(50m, m.Other); });
+        AssertSums(profile);
     }
 
     [Fact]

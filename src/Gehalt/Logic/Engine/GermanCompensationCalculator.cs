@@ -48,9 +48,7 @@ public static class GermanCompensationCalculator
         // and, by passing a full 12 months on purpose, also of the Beschäftigungszeitraum: a normal month is a
         // normal month whether the year had four of them or twelve.
         var salaryPayments = input.SalaryPaymentsPerYear is >= 12 and <= 14 ? input.SalaryPaymentsPerYear : 12;
-        var regularMonthlyBase = RoundMoney(input.AnnualGross * 12m / salaryPayments);
-        var regularRaw = CalculateRaw(
-            input with { AnnualGross = regularMonthlyBase, AnnualBonus = 0m, OneOffPayments = null }, year, 12m);
+        var regularRaw = CalculateRaw(RegularMonthInput(input), year, 12m);
         var regularMonthlyNet = RoundMoney(regularRaw.CashNetAnnual / 12m);
         // "Ø Netto pro Monat" spreads the year's FULL net (bonus, every salary payment and every one-off) over
         // the months actually employed — NOT over a fixed 12. Dividing a four-month apprenticeship year by
@@ -152,6 +150,27 @@ public static class GermanCompensationCalculator
             Assumptions(year),
             input.TaxYear ?? year.Year,
             year.Year);
+    }
+
+    /// <summary>
+    /// What goes off a regular month besides social insurance, as <see cref="CompensationCalculationResult.EstimatedCashNetMonthly"/> counts it (the same regular-month run, no formula of its own):
+    /// the taxes, the own occupational pension contribution and the own costs of a car or a benefit. For <see cref="MonthFigures"/>.
+    /// </summary>
+    public static (decimal Taxes, decimal Pension, decimal Other) RegularMonthDeductions(CompensationProfileInput input)
+    {
+        Validate(input);
+        var year = TaxYearTable.Resolve(input);
+        var raw = CalculateRaw(RegularMonthInput(input), year, 12m);
+        var other = raw.CarEmployeeCostAnnual + (input.Benefits ?? []).Sum(b => Math.Max(0m, b.EmployeeCostMonthly) * 12m);
+        return (RoundMoney((raw.IncomeTaxAnnual + raw.SoliAnnual + raw.ChurchTaxAnnual) / 12m),
+            RoundMoney(Math.Max(0m, input.OccupationalPension?.EmployeeContributionMonthly ?? 0m)),
+            RoundMoney(other / 12m));
+    }
+
+    private static CompensationProfileInput RegularMonthInput(CompensationProfileInput input)
+    {
+        var payments = input.SalaryPaymentsPerYear is >= 12 and <= 14 ? input.SalaryPaymentsPerYear : 12;
+        return input with { AnnualGross = RoundMoney(input.AnnualGross * 12m / payments), AnnualBonus = 0m, OneOffPayments = null };
     }
 
     public static CompensationComparisonResult Compare(CompensationComparisonRequest request)
