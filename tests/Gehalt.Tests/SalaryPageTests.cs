@@ -29,7 +29,9 @@ public class SalaryPageTests(SalaryApp app) : IClassFixture<SalaryApp>
 
         var entry = (await p.OkAsync("GET", "/api/salary/history"))[0];
         Assert.Equal("Renamed", entry.GetProperty("title").GetString());
-        Assert.Equal(SalaryApp.Json(full).GetRawText(), JsonNode.Parse(entry.GetProperty("profile").GetRawText())!.ToJsonString());
+        // the door leaves nulls out, so both sides are read back into a profile and written the same way
+        var stored = ProfileHistory.DeserializeProfile(JsonNode.Parse(entry.GetProperty("profile").GetRawText()));
+        Assert.Equal(SalaryApp.Json(full).GetRawText(), SalaryApp.Json(stored).GetRawText());
         Assert.Equal("28", await app.Kit.ScalarTextAsync("select pay_day from profiles where user_id = $1", p.Id));
     }
 
@@ -39,7 +41,7 @@ public class SalaryPageTests(SalaryApp app) : IClassFixture<SalaryApp>
         var p = await app.PersonAsync("New");
         var wrong = Entry("2026-01-01", "abc", "Start");
         using var refused = await p.PostFormAsync("/history/new", wrong);
-        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);        // the form again, with the field named
         Assert.Equal(0, (await p.OkAsync("GET", "/api/salary/history")).GetArrayLength());
 
         using var saved = await p.PostFormAsync("/history/new", Entry("2026-01-01", "5.000", "Start"));
