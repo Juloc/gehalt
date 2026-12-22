@@ -45,7 +45,18 @@ internal static class HistoryInput
     }
 }
 
-public sealed record TimelineQuery(DateOnly? From = null, DateOnly? To = null);
+public sealed record TimelineQuery(DateOnly? From = null, DateOnly? To = null)
+{
+    /// <summary>Both bounds lie within the years the rest of the slice accepts (else a timeline of centuries), and from is not after to.</summary>
+    public Validator Check()
+    {
+        var v = new Validator();
+        if (From is { Year: < 1900 or > 2200 }) v.Fail("from", Validator.OutOfRange);
+        if (To is { Year: < 1900 or > 2200 }) v.Fail("to", Validator.OutOfRange);
+        if (From is { } f && To is { } t && f > t) v.Fail("from", Validator.OutOfRange);
+        return v;
+    }
+}
 
 public sealed record MonthsQuery(int Year = 0)
 {

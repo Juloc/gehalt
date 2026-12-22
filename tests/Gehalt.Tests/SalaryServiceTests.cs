@@ -170,6 +170,19 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task The_timeline_has_bounds()
+    {
+        var p = await app.PersonAsync("Bounds");
+        await p.AddEventAsync("2025-01-01", new CompensationProfileInput("Test", 50000m));
+        var to = await p.FailAsync("GET", "/api/salary/timeline?to=9000-01-01");
+        Assert.Equal("invalid", to.Code);
+        Assert.True(to.Fields.TryGetProperty("to", out _));
+        var from = await p.FailAsync("GET", "/api/salary/timeline?from=0001-01-01");
+        Assert.Equal("invalid", from.Code);
+        Assert.True(from.Fields.TryGetProperty("from", out _));
+    }
+
+    [Fact]
     public async Task Other_income_is_folded_to_a_kind_and_checked()
     {
         var p = await app.PersonAsync("Other");

@@ -16,7 +16,7 @@ public sealed class ReadTimeline(Zones zones, TimeProvider time) : Service<Timel
 
     private static Error FromAfterEnd() => new(ErrorKind.Invalid, "invalid", "The start is after the end.", new Dictionary<string, string> { ["from"] = Validator.OutOfRange });
 
-    protected override Error? Validate(TimelineQuery input) => input.From is { } f && input.To is { } t && f > t ? FromAfterEnd() : null;
+    protected override Error? Validate(TimelineQuery input) => input.Check().Error;
 
     protected override async ValueTask<Result<TimelineView>> Run(Call<TimelineQuery> c)
     {
