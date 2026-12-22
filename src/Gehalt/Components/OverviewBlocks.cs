@@ -89,7 +89,7 @@ public static class MonthTable
 
     private static readonly Column<Line>[] Columns =
     [
-        new("sal.col.month", static (ref Html h, Line r) => h.Text(r.Month)) { Width = ColumnWidth.Narrow },          // a month name is short: the amounts get the room
+        new("sal.col.month", static (ref Html h, Line r) => h.Text(r.Month)) { Width = ColumnWidth.Medium },          // 44 % would cut the amounts, 8rem would break "September"
         new("sal.gross", static (ref Html h, Line r) => h.Text(r.Gross)) { End = true, PhoneText = static r => r.PhoneGross },
         new("sal.col.deductions", static (ref Html h, Line r) => h.Text(r.Deductions)) { End = true, PhoneHide = true },
         new("sal.net", static (ref Html h, Line r) => h.Text(r.Net)) { End = true },
