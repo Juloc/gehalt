@@ -101,6 +101,9 @@ internal static class OtherIncomeInput
         return slug.Length > 60 ? slug[..60].Trim('-') : slug;
     }
 
+    /// <summary>The kind for the history line: the person's own words (which may hold an amount) are never written there.</summary>
+    public static string AuditKind(string slug) => Suggested.Contains(slug) ? slug : "custom";
+
     public static (string IncomeType, string? Label, decimal Amount, string? Note, Validator Check) Clean(string? type, string? label, decimal amount, DateOnly from, DateOnly? to, string? note)
     {
         var v = new Validator();

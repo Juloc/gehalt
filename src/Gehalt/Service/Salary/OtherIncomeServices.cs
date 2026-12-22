@@ -43,7 +43,7 @@ public sealed class AddOtherIncome(AuditStore audit) : Service<NewOtherIncome, G
             insert into other_income (id, user_id, income_type, label, monthly_amount, valid_from, valid_to, counts_toward_personal_income, note)
             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             """, c.Ct, id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note);
-        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.added", c.Client.Address, $"incomeType={type} id={id:D}", c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.added", c.Client.Address, $"incomeType={OtherIncomeInput.AuditKind(type)} id={id:D}", c.Ct);
         return id;
     }
 }
@@ -65,7 +65,7 @@ public sealed class UpdateOtherIncome(AuditStore audit, TimeProvider time) : Ser
             where id = $1 and user_id = $2
             """, c.Ct, c.In.Id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note, time.GetUtcNow());
         if (changed != 1) return Error.NotFound();
-        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.updated", c.Client.Address, $"incomeType={type} id={c.In.Id:D}", c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.updated", c.Client.Address, $"incomeType={OtherIncomeInput.AuditKind(type)} id={c.In.Id:D}", c.Ct);
         return new None();
     }
 }

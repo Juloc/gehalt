@@ -232,6 +232,18 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task The_audit_never_holds_the_persons_own_words_for_a_kind()
+    {
+        var p = await app.PersonAsync("Words");
+        var id = (await p.AddOtherAsync("Rente 1850", 100m)).GetGuid();
+        await p.OkAsync("PUT", $"/api/salary/other-income/{id}", new { incomeType = "Rente 1850", monthlyAmount = 101m, validFrom = "2026-01-01" });
+        var details = Regex.Replace((await app.Kit.ScalarTextAsync("select string_agg(detail, ' ') from account_audit where user_id = $1", p.Id))!, @"id=[0-9a-f-]{36}", "");
+        Assert.Contains("incomeType=custom", details);
+        Assert.DoesNotContain("1850", details);
+        Assert.DoesNotContain("rente-1850", details);
+    }
+
+    [Fact]
     public async Task A_viewer_reads_but_does_not_write()
     {
         var viewer = await app.PersonAsync("Viewer", "viewer");
