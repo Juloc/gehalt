@@ -59,6 +59,15 @@ public class SalaryIsolationTests(SalaryApp app) : IClassFixture<SalaryApp>
         Assert.Equal("Anna", (await anna.OkAsync("GET", "/api/salary/profile")).GetProperty("profile").GetProperty("name").GetString());
         Assert.Equal(2, (await anna.OkAsync("GET", "/api/salary/history")).GetArrayLength());
 
+        // the pages: her events are not found for him, in the form, in the question and in a post to either
+        foreach (var url in new[] { $"/history/{first}", $"/history/{first}/delete" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await ben.SendAsync("GET", url)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await ben.PostFormAsync(url, new Dictionary<string, string> { ["effectiveDate"] = "2026-02-01", ["annualGross"] = "1" })).StatusCode);
+        }
+        foreach (var url in new[] { "/", "/history" })
+            Assert.DoesNotMatch(@"71\.234|80\.000", await (await ben.SendAsync("GET", url)).Content.ReadAsStringAsync());
+
         Assert.Equal(before, await SnapshotAsync(anna.Id));
     }
 

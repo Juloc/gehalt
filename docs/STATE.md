@@ -12,9 +12,9 @@ Short hand-over page. History goes to `docs/history/`.
 - Tax-core review fixes (`engine-tax-fix-2`, DECISIONS 24-29): full-euro income tax, class V W1 from the unfloored tariff (14,071 for 2026), class III Pauschbetrag, child units per class, bAV limits, Mindestvorsorgepauschale; pinned historical values moved by the floor.
 
 ## Next step, in this order
-1. **Slice 1b** (`m1b-data`, pushed, not merged): done are tables, services and JSON doors, isolation and service tests, audit through base's `AuditStore` (no own table; 004 unused), review findings 1-6. Next: the chief checks and merges; then the pages (slice 1c).
-2. `m2a-documents`: switch its audit to base's `AuditStore` the same way once 1b is in (its `005` keeps its number).
-3. Page drafts of milestone 1 are merged in Juloc/ui-designer `dev` (14 pages). Pictures for the owner still to make (needs a browser through devq), then his choice.
+1. **Slice 1c** (`m1c-pages`, from `m1b-data`, pushed, not merged): the pages "Übersicht" (`/`), "Verlauf" (`/history`) and "Änderung eintragen" (`/history/new`, `/history/{id}`, its delete question); the start app's example is gone (migration 004 drops its table). Next: the chief checks and merges 1b and 1c.
+2. The calculator page (next slice): it takes the fields of `Components/SalaryFieldCards.cs` and `Data/Salary/SalaryForm.cs`.
+3. `m2a-documents`: switch its audit to base's `AuditStore` (its `005` keeps its number).
 4. Re-plan M2 2b/2c and M3 without stopgaps (base parts: Files.SaveAsync, Paperless module, jobs, OCR); RowSecret is in base now.
 
 ## Open

@@ -74,6 +74,16 @@ public sealed class SalaryApp : IAsyncLifetime
             return await app.Kit.Client.SendAsync(request);
         }
 
+        /// <summary>A form as a page posts it (the X-Base header stands for the form token).</summary>
+        public async Task<HttpResponseMessage> PostFormAsync(string url, IEnumerable<KeyValuePair<string, string>> fields)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(fields) };
+            request.Headers.Add("Cookie", Base.Service.Cookies.SessionName(new Base.Service.AppId(GehaltHost.AppIdValue), https: false) + "=" + token);
+            request.Headers.Add("Origin", "http://localhost");
+            request.Headers.Add("X-Base", "1");
+            return await app.Kit.Client.SendAsync(request);
+        }
+
         /// <summary>The answer must be a success; returns its JSON (None answers an empty element).</summary>
         public async Task<JsonElement> OkAsync(string method, string url, object? body = null)
         {

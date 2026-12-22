@@ -1,11 +1,12 @@
 # Gehalt
 
-Gehalt is a small self-hosted list of things to remember, for you and the people you invite: on your phone or in any browser.
+Gehalt is a small self-hosted app that shows you your salary: enter it once, see this year month by month and how it developed. On your phone or in any browser, for you and the people you invite; every person sees only their own.
 
 ## What it does
 
-- **Write it down in seconds.** A thing to remember has a title and a note; the list shows the newest first.
-- **Find it again.** Open any entry for its details, change it or delete it.
+- **This year, month by month.** Gross, deductions and net of every month, and why a month differs from the one before.
+- **How it developed.** Gross and net per year, the same after prices, and every change since you started.
+- **Enter a change.** A raise, a new tax class or a new health insurance rate counts from its date. All figures are computed with German tax and social insurance rules, not read from payslips.
 - **Share the app safely.** You invite people by a link; everyone signs in with a password and an authenticator app.
 - **Use it like an app.** Install it on the home screen of your phone; it follows your light or dark setting and speaks German and English.
 

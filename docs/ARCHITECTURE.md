@@ -57,7 +57,7 @@ Static data in the engine, only after the licence is cleared (SCOPE). No table.
 
 - **Tax years** stay in code (`TaxYearTable`), each with its legal source. **A year outside the table is never clamped silently**: the result carries "rules of year X used for year Y", and the page shows it. Before 1 January of a year its parameters are added from the official sources (BMF PAP), looked up live (C-17), with a reference test from the BMF calculator.
 - **Real change**: the consumer price index (Destatis, VPI 2020=100) in code with its source and data date, updated by hand. Its licence is confirmed before milestone 1 is closed.
-- **Monthly figures** (`MonthFigures(month) → gross, net, source, profile date)`): a confirmed payslip wins; else the profile in force, computed by the calculator, divided into the months as the profile's payments (12/13/14, bonus month) say. FullWorth's guess of the 13th salary from June/November is not taken: the profile says the month.
+- **Monthly figures** (`MonthFigures.For(profile, year)` → per month gross, taxes, social insurance, own pension and other own costs, net; a month takes the profile in force on its last day, one run per different profile): a confirmed payslip wins; else the profile in force, computed by the calculator, divided into the months as the profile's payments (12/13/14, bonus month) say. FullWorth's guess of the 13th salary from June/November is not taken: the profile says the month.
 - **Expected salary** (`NextSalary(today) → date, net, source`): the next `pay_day` (moved to the working day before a weekend), the net of the last payslip if the profile has not changed since, else the computed net. Unknown when the profile is empty.
 
 ## 4. Documents and reading (milestone 2, statements in milestone 3)
