@@ -179,6 +179,20 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task A_tax_year_of_the_client_is_not_stored()
+    {
+        var p = await app.PersonAsync("Year");
+        var chosen = new CompensationProfileInput("Test", 50000m, TaxYear: 2020);
+        var id = await p.AddEventAsync("2026-01-01", chosen);
+        Assert.Null(JsonNode.Parse((await app.Kit.ScalarTextAsync("select patch::text from history_events where id = $1", id))!)!["taxYear"]);
+        Assert.Equal(2026, (await p.OkAsync("GET", "/api/salary/history"))[0].GetProperty("rulesTaxYear").GetInt32());
+        await p.OkAsync("PUT", $"/api/salary/history/{id}", new { effectiveDate = "2026-01-01", eventType = "salary", title = "x", profile = SalaryApp.Json(chosen) });
+        Assert.Equal(2026, (await p.OkAsync("GET", "/api/salary/history"))[0].GetProperty("rulesTaxYear").GetInt32());
+        await p.OkAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(chosen) });
+        Assert.Null(await app.Kit.ScalarTextAsync("select payload->>'taxYear' from profiles where user_id = $1", p.Id));
+    }
+
+    [Fact]
     public async Task The_timeline_names_the_rules_year_and_the_price_data()
     {
         var p = await app.PersonAsync("Timeline");

@@ -31,12 +31,13 @@ public sealed class AddHistoryEvent(AuditStore audit) : Service<NewHistoryEvent,
     protected override async ValueTask<Result<Guid>> Run(Call<NewHistoryEvent> c)
     {
         var (type, title, note, _) = c.In.Clean();
-        if (SalaryRows.CheckProfile(c.In.Profile, c.In.EffectiveDate.Year, "history.profile_invalid") is { } error) return error;
+        var profile = c.In.Profile with { TaxYear = null };          // the year always comes from the date
+        if (SalaryRows.CheckProfile(profile, c.In.EffectiveDate.Year, "history.profile_invalid") is { } error) return error;
         var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
         var id = Ids.New();
         var sequence = SalaryRows.NextSequence(rows, c.In.EffectiveDate);
         System.Text.Json.Nodes.JsonObject? patch = null;
-        if (SalaryRows.Guard(() => patch = ProfileHistory.CreatePatch(rows, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } broken) return broken;
+        if (SalaryRows.Guard(() => patch = ProfileHistory.CreatePatch(rows, c.In.EffectiveDate, profile), "history.profile_invalid") is { } broken) return broken;
         var added = new RawHistoryRow(id, c.In.EffectiveDate, sequence, type, title, note, patch!, DateTimeOffset.MaxValue, DateTimeOffset.MaxValue);
         if (SalaryRows.CheckChain(rows.Append(added)) is { } chain) return chain;
         await c.Tx.ExecAsync("""
@@ -62,8 +63,9 @@ public sealed class UpdateHistoryEvent(AuditStore audit, TimeProvider time) : Se
         var (type, title, note, _) = c.In.Clean();
         var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
         if (rows.All(r => r.Id != c.In.Id)) return Error.NotFound();
+        var profile = c.In.Profile with { TaxYear = null };          // the year always comes from the date
         HistoryPatchUpdate? update = null;
-        if (SalaryRows.Guard(() => update = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
+        if (SalaryRows.Guard(() => update = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, profile), "history.profile_invalid") is { } error) return error;
         if (update is null) return Error.NotFound();
         var others = rows.Where(r => r.Id != c.In.Id).ToList();
         var current = rows.First(r => r.Id == c.In.Id);

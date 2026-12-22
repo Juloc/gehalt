@@ -21,7 +21,7 @@ public sealed class ReadProfile : Service<None, ProfileView>
 
 /// <summary>
 /// Stores the profile of the person. It is validated by running the engine once for the tax year of today (an <see cref="ArgumentException"/> is the error <c>profile.invalid</c> with the field); what is stored is
-/// the profile as given. The history line <c>profile.updated</c> is written in the same transaction and holds no amount.
+/// the profile as given without a <c>taxYear</c>. The history line <c>profile.updated</c> is written in the same transaction and holds no amount.
 /// </summary>
 [ServiceEndpoint("PUT", "/api/salary/profile")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
@@ -34,13 +34,14 @@ public sealed class SaveProfile(Zones zones, TimeProvider time, AuditStore audit
     protected override async ValueTask<Result<ProfileView>> Run(Call<SaveProfileInput> c)
     {
         var today = SalaryRows.Today(c.Caller, zones, time);
-        if (SalaryRows.CheckProfile(c.In.Profile, today.Year, "profile.invalid") is { } error) return error;
+        var profile = c.In.Profile with { TaxYear = null };          // the year is set when figures are computed
+        if (SalaryRows.CheckProfile(profile, today.Year, "profile.invalid") is { } error) return error;
         var now = time.GetUtcNow();
         await c.Tx.ExecAsync("""
             insert into profiles (user_id, payload, pay_day, updated_at) values ($1, $2::jsonb, $3::smallint, $4)
             on conflict (user_id) do update set payload = excluded.payload, pay_day = excluded.pay_day, updated_at = excluded.updated_at
-            """, c.Ct, c.UserId, SalaryRows.Json(c.In.Profile), c.In.PayDay, now);
+            """, c.Ct, c.UserId, SalaryRows.Json(profile), c.In.PayDay, now);
         await audit.AddAsync(c.Tx, c.Caller.Name, "profile.updated", c.Client.Address, null, c.Ct);
-        return new ProfileView(c.In.Profile, c.In.PayDay, now);
+        return new ProfileView(profile, c.In.PayDay, now);
     }
 }
