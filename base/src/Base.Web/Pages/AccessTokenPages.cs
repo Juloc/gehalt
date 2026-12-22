@@ -17,7 +17,7 @@ internal sealed class AccessTokensPage(ListAccessTokens list, BaseAppOptions opt
     private AccessTokenList _tokens = new([], [], false);
     private bool _mayMake;
 
-    private static string StateKind(string state) => state switch { AccessTokenState.Active => "ok", AccessTokenState.Revoked => "no", _ => "gone" };
+    private static BadgeKind StateKind(string state) => state switch { AccessTokenState.Active => BadgeKind.Ok, AccessTokenState.Revoked => BadgeKind.No, _ => BadgeKind.Gone };
 
     /// <summary>One token: a key tile (red when it was taken back, amber when it ended), the name, the second line (the person, what it may, when it ends and was last used), its state as a tag and, while it is valid, the way to take it back.</summary>
     private sealed class TokenRow(AccessTokenRow t) : IComponent
@@ -28,8 +28,8 @@ internal sealed class AccessTokensPage(ListAccessTokens list, BaseAppOptions opt
             {
                 h.Text(t.PersonName); h.Text(" · ");
                 h.T(t.ReadOnly ? "tokens.read_only" : "tokens.read_write"); h.Text(" · ");
-                h.T("tokens.row_ends", ("date", h.When(t.ExpiresAt))); h.Text(" · ");
-                if (t.LastUsedAt is { } at) h.T("tokens.row_used", ("date", h.When(at))); else h.T("tokens.row_never");
+                h.T("tokens.row_ends", ("date", h.StampText(t.ExpiresAt))); h.Text(" · ");
+                if (t.LastUsedAt is { } at) h.T("tokens.row_used", ("date", h.StampText(at))); else h.T("tokens.row_never");
             }
         }
 
@@ -64,8 +64,7 @@ internal sealed class AccessTokensPage(ListAccessTokens list, BaseAppOptions opt
 }
 
 /// <summary>
-/// Makes a token: a name, how long it lives, whether it is read only (ticked at first: the least a token can do) and, for an administrator, the person it is for. The post makes it, asks the person to confirm who they are first (AUTH-15, the proof is used up
-/// and the post is run again after it, so Make is pressed once) and answers with the page that shows the token ONCE: it is the answer to the post, never the answer to a visit and never after a redirect, so nothing keeps it and a reload asks to send the form again,
+/// Makes a token: a name, how long it lives, whether it is read only (ticked at first: the least a token can do) and, for an administrator, the person it is for. The post makes it (AUTH-15: the button of the form is the press that confirms it, decision 465, so Make is pressed once; nobody is asked to sign in again, decision 762) and answers with the page that shows the token ONCE: it is the answer to the post, never the answer to a visit and never after a redirect, so nothing keeps it and a reload asks to send the form again,
 /// which makes another token.
 /// </summary>
 [Page(AccessTokensPage.Address + "/new", BasePermissions.Settings, MaxBody = 4096)]
@@ -101,8 +100,8 @@ internal sealed class AccessTokenNewPage(ListAccessTokens list, CreateAccessToke
         {
             page.AddDialog(new DialogCard("tokens.made_title", AccessTokensPage.Address,
                 [
-                    new Notice("warn", new T("tokens.once")),
-                    new Values(("tokens.col.name", new Text(made.Name)), ("tokens.col.person", new Text(made.PersonName)), ("tokens.fact.ends", new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Moment(at), made.ExpiresAt))),
+                    Notice.Warn("tokens.once"),
+                    new Values(("tokens.col.name", new Text(made.Name)), ("tokens.col.person", new Text(made.PersonName)), ("tokens.fact.ends", new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Stamp(at), made.ExpiresAt))),
                     new El(Tag.Div, new CopyText(made.Token, "tokens.copy")).Class("line"),
                 ],
                 [], [new LinkButton(AccessTokensPage.Address, "tokens.done", ButtonKind.Primary) { IconName = Ic.Check }]));
@@ -119,7 +118,7 @@ internal sealed class AccessTokenNewPage(ListAccessTokens list, CreateAccessToke
         fields.Add(new FormSwitch("read_only", "tokens.read_only_label", Form, start: true, hintKey: "tokens.read_only_hint"));
         page.AddDialog(new DialogCard("tokens.new", AccessTokensPage.Address,
             [new ProblemNotice(Form.Problem), new Form(AccessTokensPage.Address + "/new", [.. fields]) { Id = id, Confirms = CreateAccessToken.Purpose }],
-            [], [new LinkButton(AccessTokensPage.Address, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("tokens.make") { FormId = id, IconName = Ic.Key }]));
+            [], [new LinkButton(AccessTokensPage.Address, "common.cancel", ButtonKind.Quiet) { IconName = Ic.X }, new Button("tokens.make", ButtonKind.Primary) { FormId = id, IconName = Ic.Key }]));
     }
 }
 
@@ -153,7 +152,7 @@ internal sealed class AccessTokenRevokePage(ListAccessTokens list, RevokeAccessT
     {
         var t = _token;
         page.Title("tokens.revoke_title").AddDialog(new ConfirmDialog("tokens.revoke_title",
-            [new Values(("tokens.col.name", new Text(t?.Name ?? "")), ("tokens.col.person", new Text(t?.PersonName ?? "")), ("tokens.fact.ends", new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Moment(at), t?.ExpiresAt ?? default))), new Muted("tokens.revoke_text")],
+            [new Values(("tokens.col.name", new Text(t?.Name ?? "")), ("tokens.col.person", new Text(t?.PersonName ?? "")), ("tokens.fact.ends", new Inline<DateTimeOffset>(static (ref Html h, DateTimeOffset at) => h.Stamp(at), t?.ExpiresAt ?? default))), new Muted("tokens.revoke_text")],
             "tokens.revoke", $"{AccessTokensPage.Address}/{t?.Id}/revoke", AccessTokensPage.Address, problem: Form.Problem) { Confirms = RevokeAccessToken.Purpose });
     }
 }

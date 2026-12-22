@@ -62,9 +62,9 @@ public sealed record JobRadComparisonRequest(
 public sealed record JobRadPensionImpact(
     decimal LostEntgeltpunkteOverTerm,
     decimal MonthlyPensionReductionAtCurrentValue,
-    // true, wenn das beitragspflichtige Entgelt schon ohne die Umwandlung an oder über der
-    // Rentenversicherungs-Beitragsbemessungsgrenze lag: dann kappt die Umwandlung nichts, was nicht ohnehin
-    // gekappt war, und es entsteht keine Rentenwirkung.
+    // true, wenn das beitragspflichtige Entgelt auch NACH der Umwandlung noch an oder über der
+    // Rentenversicherungs-Beitragsbemessungsgrenze liegt: dann bestimmt die Kappung, nicht die Umwandlung, das
+    // Entgelt, und es entsteht keine Rentenwirkung.
     bool AboveContributionCeiling,
     decimal CurrentPensionValueMonthly,
     decimal AverageEarningsAnnual);

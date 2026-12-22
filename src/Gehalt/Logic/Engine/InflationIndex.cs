@@ -45,6 +45,15 @@ public static class InflationIndex
     /// <summary>The earliest year with a real published index value; anything before it uses that value.</summary>
     public static int EarliestYear { get; } = AnnualAverage.Keys.Min();
 
+    /// <summary>The first date the index really knows (start of the first published year).</summary>
+    public static DateOnly FirstKnownDate { get; } = new(EarliestYear, 1, 1);
+
+    /// <summary>The last date the index really knows (the last published month). Later dates repeat its value.</summary>
+    public static DateOnly LastKnownDate { get; } = Monthly2026[^1].Date;
+
+    /// <summary>False for dates before <see cref="FirstKnownDate"/> or after <see cref="LastKnownDate"/>: there <see cref="GetIndex"/> repeats the nearest known value and shows no inflation.</summary>
+    public static bool IsKnown(DateOnly date) => date >= FirstKnownDate && date <= LastKnownDate;
+
     public static decimal GetIndex(DateOnly date)
     {
         if (date.Year <= EarliestYear) return AnnualAverage[EarliestYear];

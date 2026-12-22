@@ -165,7 +165,7 @@ public sealed record CompensationCalculationResult(
     IReadOnlyList<BenefitAnalysis> Benefits,
     CompensationAssumptions Assumptions,
     // Gehalt addition: the year asked for (the profile's TaxYear; the rules year when it is unset) and the year whose
-    // rules were really used. They differ when the asked year has no rules of its own (2030 -> 2026, 2010 -> 2018).
+    // rules were really used. They differ when the asked year has no rules of its own (2030 -> 2027, 2010 -> 2018).
     int RequestedTaxYear,
     int RulesTaxYear);
 

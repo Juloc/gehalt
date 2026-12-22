@@ -5,15 +5,18 @@ public enum MenuKind { Link, Post, Separator, Heading }
 /// <summary>
 /// One line of a <see cref="Menu"/>: a link, a button that posts (a small form), a line between groups, or a heading. Make them with <see cref="Link"/>, <see cref="Post"/>, <see cref="Separator"/> and <see cref="Heading"/>.
 /// </summary>
-public readonly record struct MenuItem(MenuKind Kind, string? TextKey = null, string? Target = null, string? IconName = null, bool Danger = false, bool Current = false, string? Text = null, (string Name, string Value)[]? Fields = null)
+public readonly record struct MenuItem(MenuKind Kind, string? TextKey = null, string? Target = null, string? IconName = null, bool Danger = false, bool Current = false, string? Text = null, (string Name, string Value)[]? Fields = null, bool Dialog = false, bool Disabled = false)
 {
     /// <summary>A link. <paramref name="current"/> marks the choice the page is on (a check mark and <c>aria-current</c>); <paramref name="text"/> is words from data and is used when no key is given.</summary>
-    public static MenuItem Link(string? textKey, string href, string? icon = null, bool danger = false, bool current = false, string? text = null) =>
-        new(MenuKind.Link, textKey, href, icon, danger, current, text);
+    public static MenuItem Link(string? textKey, string href, string? icon = null, bool danger = false, bool current = false, string? text = null, bool dialog = false) =>
+        new(MenuKind.Link, textKey, href, icon, danger, current, text, null, dialog);
 
     /// <summary>A button that posts to <paramref name="action"/> (with the session's token), with the given hidden fields.</summary>
     public static MenuItem Post(string textKey, string action, string? icon = null, bool danger = false, params (string Name, string Value)[] fields) =>
         new(MenuKind.Post, textKey, action, icon, danger, false, null, fields);
+
+    /// <summary>The same line when it cannot be used now (decision 810): faded, no tap; a link loses its address, a post button is <c>disabled</c>.</summary>
+    public MenuItem Off() => this with { Disabled = true };
 
     public static MenuItem Separator() => new(MenuKind.Separator);
     public static MenuItem Heading(string textKey) => new(MenuKind.Heading, textKey);
@@ -29,6 +32,9 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
     public string IconName { get; init; } = Ic.More;
     public ButtonKind Kind { get; init; } = ButtonKind.Quiet;
     public bool AlignStart { get; init; }
+
+    /// <summary>The entries, for a frame that shows them in another place (a page's toolbar on a phone: they move into the top bar's one "⋮").</summary>
+    internal MenuItem[] Entries => items;
 
     public void Write(ref Html h)
     {
@@ -54,6 +60,27 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
     internal static void Items(ref Html h, MenuItem[] items)
     {
         h.Open(Tag.Div); h.Class("menu"u8);
+        Lines(ref h, items);
+        h.Close(Tag.Div);
+    }
+
+    /// <summary>
+    /// The empty group a page's script fills with its own lines of the head's "⋮" (<c>PageBody.HeadMenuSlot</c>, <c>HeadLines.js</c>): hidden until <c>window.baseHeadMenu.set</c> gives it lines. It carries the icon file, as a table does,
+    /// so the script draws icons the way the server does. Written only when the page asked; without script it stays hidden.
+    /// </summary>
+    internal static void ScriptGroup(ref Html h)
+    {
+        h.Use("c/HeadLines.js");
+        h.Open(Tag.BHeadLines); h.Class("menu-group"u8); h.Flag(DataScriptLines); h.Flag(Attr.Hidden);
+        h.Set(DataIcons, h.Icons.File); if (h.Icons.Filled) h.Set(DataPack, "filled");
+        h.Close(Tag.BHeadLines);
+    }
+
+    private static readonly Attr DataScriptLines = Attr.Data("script-lines"), DataIcons = Attr.Data("icons"), DataPack = Attr.Data("pack");
+
+    /// <summary>The lines alone, with no panel round them (the bar's "⋮" has a panel of its own and starts with the page's lines).</summary>
+    internal static void Lines(ref Html h, MenuItem[] items)
+    {
         for (var i = 0; i < items.Length; i++)
         {
             ref readonly var it = ref items[i];
@@ -62,21 +89,20 @@ public sealed class Menu(string labelKey, params MenuItem[] items) : IComponent
                 case MenuKind.Separator: h.Open(Tag.Div); h.Class("menu-sep"u8); h.Set(Attr.Role, "separator"); h.Close(Tag.Div); break;
                 case MenuKind.Heading: h.Open(Tag.Div); h.Class("menu-label"u8); h.T(it.TextKey!); h.Close(Tag.Div); break;
                 case MenuKind.Link:
-                    h.Open(Tag.A); Look(ref h, it); h.Set(Attr.Href, it.Target!); if (it.Current) h.Set(Attr.AriaCurrent, "true");
+                    h.Open(Tag.A); Look(ref h, it); if (it.Disabled) h.Set(Attr.AriaDisabled, "true"); else h.Set(Attr.Href, it.Target!); if (it.Dialog && !it.Disabled) { h.Use("c/DialogHost.js"); h.Flag(Attr.DataDialog); } if (it.Current) h.Set(Attr.AriaCurrent, "true");
                     Inside(ref h, it);
                     h.Close(Tag.A);
                     break;
                 default:
                     Form.Begin(ref h, it.Target!, "");
                     if (it.Fields is { } fields) for (var f = 0; f < fields.Length; f++) { h.Open(Tag.Input); h.Set(Attr.Type, "hidden"); h.Set(Attr.NameOf, fields[f].Name); h.Set(Attr.Value, fields[f].Value); }
-                    h.Open(Tag.Button); Look(ref h, it); h.Set(Attr.Type, "submit");
+                    h.Open(Tag.Button); Look(ref h, it); h.Set(Attr.Type, "submit"); if (it.Disabled) h.Flag(Attr.Disabled);
                     Inside(ref h, it);
                     h.Close(Tag.Button);
                     h.Close(Tag.Form);
                     break;
             }
         }
-        h.Close(Tag.Div);
     }
 
     private static void Look(ref Html h, in MenuItem it) { h.Class("menu-item"u8); if (it.Danger) h.Class("danger"u8); }

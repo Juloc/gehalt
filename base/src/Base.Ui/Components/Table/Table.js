@@ -5,13 +5,17 @@
 //  3. (the explorer, decision 421) A right click, a long press (touch) or the menu key on a row opens the row's own menu (the "⋯" at its end) at the pointer; a long press on a phone also starts choosing rows. The columns of the
 //     header get a grip to widen them, and the widths are kept in this browser (localStorage, by data-key of the table).
 //  4. Choosing several rows (0.x selection.mode 'button'): the check boxes are hidden until "Select" is pressed; a bar shows how many are chosen and holds copies of the bulk buttons; Escape or "Done"
-//     ends it. The check boxes and the buttons belong to a form beside the table, so the action is a normal form POST: this script never sends anything.
+//     ends it (Escape also clears the chosen rows of a table that is not in that mode, decision 559, unless a menu, dropdown or dialog is open). The check boxes and the buttons belong to a form beside the table, so the action is a normal form POST: this script never sends anything.
 //  5. (decision 439, from the To-Do app) Shift and a click on a check box chooses the whole range from the last box clicked, as a file explorer does; a right click on a CHOSEN row while more than one row is chosen opens the
 //     menu of the selection instead of the row's own: its items are the page's bulk buttons (the same form, name and value), so the same post runs. Without script the bulk buttons are the way (PAGE-01).
 //  6. (decision 445, the owner's wish of 9 December 2026) A right click or the menu key on the header opens the menu of the columns the person may hide (Column.Hideable, data-col on the header cell): a tick for each, a click
 //     hides or shows it. Kept in this browser by data-key of the table, beside the widths. A group's head spans the columns a name spans one shorter per hidden one; a column that shows only from a width has a cell of its own there.
 //  7. (decision 446, from the Docker app) Live values: a table with data-stream follows the page's live stream (stream.js, one connection per address) for the event "cell" ({row, col, text, state, icon}) and puts the new words, or the
 //     new state tag, into the cells of that row (data-id) and column (data-live), in the wide cell and in the phone row's second line. Nothing else changes: ticks, search, sort, open groups and the scroll stay.
+//     The event "rows" (the 16-hex mark of the whole list, decision 838) is compared with data-rows of the hidden notice .t-changed: another mark shows it, the same mark hides it. No id travels; rows are never added or removed here.
+//  8. (decision 882, TablePanel.Under) A table of class has-under shows the panel of a row in a row of its own UNDER it, not beside the table: a click or Enter on the row or its chevron opens it (the part is fetched once per click, as
+//     for the side panel; it answers the details alone), again closes it, another row closes the first. The address gets ?panel=<id> the same way; the server writes the same two rows (the details and a hidden one that keeps the tint of every
+//     second row) when the address has it. Links, buttons, forms and the speaker inside a row do not open it.
 // The words (the count, "Done", the labels) come from data- attributes written by the server.
 import { h, icon, word, fragment } from './dom.js';
 import { openMenuAt } from './menu-at.js';
@@ -26,16 +30,19 @@ const SLOP = 8;
 const MIN_WIDTH = 56;
 const QUERY = 'panel';
 const INSIDE = 'a, button, input, label, select, textarea, summary, [role="button"], .t-acts';
+const UNDER_INSIDE = INSIDE + ', form, details, b-speak, audio, video';
 
 class BTable extends HTMLElement {
   #bar = null;
   #text = null;
   #select = null;
+  #word = null;
   #all = null;
   #label = '';
   #onClick = (e) => this.#click(e);
   #onKey = (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.target.closest?.('.dd-list, .menu')) return;
+    // Escape belongs to an open menu, dropdown or dialog first (decision 559)
+    if (e.key !== 'Escape' || e.defaultPrevented || e.target.closest?.('.dd-list, .menu') || document.querySelector('.dialog[open], .dd-list, details[open] > .menu')) return;
     this.#clear();
   };
 
@@ -45,6 +52,7 @@ class BTable extends HTMLElement {
   #from = null;
   #swallow = false;
   #run = null;
+  #asked = null;
   #onDoc = (e) => {
     // the close link of the panel: close it here, without a page change (the link is the address without the panel, which is what works without script)
     const close = e.target.closest?.('.side-panel-x, .side-panel-back');
@@ -69,7 +77,10 @@ class BTable extends HTMLElement {
     if (this.classList.contains('has-panel')) document.addEventListener('click', this.#onDoc);
     if (this.classList.contains('t-explorer') && this.dataset.resize) this.#startResizing();
     if (this.dataset.cols) this.#startColumns();
-    if (this.dataset.stream) this.#live = subscribe(this.dataset.stream, 'cell', (data) => this.#cell(data));
+    if (this.dataset.stream) {
+      const off = [subscribe(this.dataset.stream, 'cell', (data) => this.#cell(data)), subscribe(this.dataset.stream, 'rows', (data) => this.#rows(data))];
+      this.#live = () => off.forEach((f) => f());
+    }
   }
 
   disconnectedCallback() {
@@ -103,6 +114,10 @@ class BTable extends HTMLElement {
       if (!slot) continue;
       const copy = tpl.content.cloneNode(true);
       for (const el of copy.querySelectorAll('*')) for (const a of el.attributes) if (a.value.includes('{id}')) a.value = a.value.replaceAll('{id}', row.dataset.id);
+      // the sheet a phone shows says whose menu it is: the row's title as a quiet first line (the stylesheet shows it only there, round 2b)
+      const name = row.querySelector('td.c-title .t-text')?.textContent.trim();
+      const panel = copy.querySelector('.menu');
+      if (name && panel) { const label = document.createElement('div'); label.className = 'menu-label menu-row-name'; label.textContent = name; panel.prepend(label); }
       slot.append(copy);
     }
   }
@@ -237,9 +252,10 @@ class BTable extends HTMLElement {
     return url.origin === location.origin ? url : null;
   }
 
-  async #openPanel(row, fallback) {
+  // the part of a row, fetched from this origin only; null when a newer click took over; a failure follows the row's own link
+  async #fetchPanel(row, fallback) {
     const url = this.#panelOf(row);
-    if (!url) { if (fallback) location.assign(fallback); return; }
+    if (!url) { if (fallback) location.assign(fallback); return null; }
     this.#run?.abort();
     const control = new AbortController();
     this.#run = control;
@@ -247,18 +263,70 @@ class BTable extends HTMLElement {
       const answer = await fetch(url, { credentials: 'same-origin', headers: { 'X-Base-Part': '1', Accept: 'text/html' }, signal: AbortSignal.any([control.signal, AbortSignal.timeout(15000)]) });
       if (!answer.ok) throw new Error('status ' + answer.status);
       const markup = await answer.text();
-      if (this.#run !== control) return;
+      if (this.#run !== control) return null;
       this.#run = null;
-      this.#removePanels();
-      document.body.append(fragment(markup));
-      for (const r of this.querySelectorAll('tr.t-row.opened')) r.classList.remove('opened');
-      row.classList.add('opened');
-      this.#remember(row.dataset.id);
+      return markup;
     } catch (error) {
-      if (this.#run !== control) return;
+      if (this.#run !== control) return null;
       this.#run = null;
       if (fallback) location.assign(fallback);                         // a panel that did not come: the row's own page
+      return null;
     }
+  }
+
+  async #openPanel(row, fallback) {
+    const markup = await this.#fetchPanel(row, fallback);
+    if (markup === null) return;
+    this.#removePanels();
+    document.body.append(fragment(markup));
+    for (const r of this.querySelectorAll('tr.t-row.opened')) r.classList.remove('opened');
+    row.classList.add('opened');
+    this.#remember(row.dataset.id);
+  }
+
+  // ---- the details under a row (8.)
+  async #toggleUnder(row, fallback) {
+    // a second click, also while the details are still on their way, closes
+    if (row.classList.contains('opened') || (this.#run && this.#asked === row)) {
+      this.#run?.abort();
+      this.#run = null;
+      if (row.classList.contains('opened')) { this.#closeUnder(); this.#remember(null); }
+      return;
+    }
+    this.#asked = row;
+    const markup = await this.#fetchPanel(row, fallback);
+    if (markup === null) return;
+    this.#closeUnder();
+    const id = 'u-' + row.dataset.id;
+    const columns = this.querySelectorAll('thead th:not(.t-hid)').length;     // as the server writes it; Table.css keeps a folded column in that count
+    const body = h('div', { class: 't-under-body' }, fragment(markup));
+    row.after(h('tr', { class: 't-under', id }, h('td', { colspan: columns }, body)), h('tr', { class: 't-under-gap', hidden: true }));
+    row.classList.add('opened');
+    this.#chevron(row, id);
+    this.#remember(row.dataset.id);
+  }
+
+  #closeUnder() {
+    for (const row of this.querySelectorAll('tr.t-row.opened')) {
+      row.classList.remove('opened');
+      const next = row.nextElementSibling;
+      if (next?.classList.contains('t-under')) {
+        if (next.nextElementSibling?.classList.contains('t-under-gap')) next.nextElementSibling.remove();
+        next.remove();
+      }
+      this.#chevron(row, null);
+    }
+  }
+
+  // the chevron says the state and keeps a right address for a new tab: with the panel when closed, without when open
+  #chevron(row, controls) {
+    const button = row.querySelector('.t-under-btn');
+    if (!button) return;
+    button.setAttribute('aria-expanded', String(!!controls));
+    if (controls) button.setAttribute('aria-controls', controls); else button.removeAttribute('aria-controls');
+    const url = new URL(button.getAttribute('href'), location.href);
+    if (controls) url.searchParams.delete(QUERY); else url.searchParams.set(QUERY, row.dataset.id);
+    button.setAttribute('href', url.pathname + url.search);
   }
 
   #removePanels() { for (const p of document.querySelectorAll('b-panel')) p.remove(); }
@@ -280,10 +348,20 @@ class BTable extends HTMLElement {
   #click(e) {
     const row = e.target.closest('tr.t-row');
     if (!row || !this.contains(row)) return;
-    const panel = this.classList.contains('has-panel') && row.dataset.panel && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0;
+    const plain = !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0;
+    const panel = this.classList.contains('has-panel') && row.dataset.panel && plain;
+    const under = this.classList.contains('has-under') && row.dataset.panel && plain;
+    if (this.classList.contains('has-under') && row.dataset.panel) {
+      if (e.target.closest('.t-under-btn')) {                                  // the chevron, also while choosing rows
+        if (!under) return;                                                    // with a modifier: the browser follows the link
+        e.preventDefault();
+        this.#toggleUnder(row, e.target.closest('.t-under-btn').href);
+        return;
+      }
+    }
     // inside a link or a button nothing happens here, except the title's own link of a row that has a panel: that opens the panel, the link is the way without script
-    const own = e.target.closest(INSIDE);
-    if (own && !(panel && own === e.target.closest('td.c-title a[href]') && !this.classList.contains('selecting'))) return;
+    const own = e.target.closest(this.classList.contains('has-under') ? UNDER_INSIDE : INSIDE);
+    if (own && !((panel || under) && own === e.target.closest('td.c-title a[href]') && !this.classList.contains('selecting'))) return;
     if (getSelection()?.toString()) return;                                  // somebody is selecting text, not opening the row
     if (this.classList.contains('selecting')) {
       const box = row.querySelector('input.t-check');
@@ -292,6 +370,7 @@ class BTable extends HTMLElement {
     }
     const link = row.querySelector('td.c-title a[href]');
     if (panel) { e.preventDefault(); this.#openPanel(row, link?.href); return; }
+    if (under) { e.preventDefault(); this.#toggleUnder(row, link?.href); return; }
     if (!link) { row.querySelector('input.t-fold-in')?.click(); return; }                        // a row with a detail and no link: a click opens the detail
     if (e.ctrlKey || e.metaKey || e.shiftKey || link.target === '_blank') window.open(link.href, '_blank', 'noopener');
     else location.assign(link.href);
@@ -300,13 +379,14 @@ class BTable extends HTMLElement {
   #startChoosing() {
     this.#select = this.querySelector('[data-select]');
     if (!this.#select) return;
-    this.#label = this.#select.textContent;
+    this.#word = this.#select.querySelector('.t-select-label') ?? this.#select;
+    this.#label = this.#word.textContent;
     this.#select.addEventListener('click', () => this.#setSelecting(!this.classList.contains('selecting')));
     const head = this.querySelector('thead th.c-sel');
     if (head) {
       this.#all = h('input', { class: 't-check', type: 'checkbox', 'aria-label': word(this, 'all') });
       this.#all.addEventListener('change', () => { for (const box of this.#boxes()) box.checked = this.#all.checked; this.#changed(); });
-      head.append(this.#all);
+      (head.querySelector('.t-hl') ?? head).append(this.#all);     // an explorer's header cell is a key (Table.cs): the box stands on it
     }
     for (const box of this.#boxes()) box.addEventListener('change', () => this.#changed());
   }
@@ -314,7 +394,7 @@ class BTable extends HTMLElement {
   #setSelecting(on) {
     if (this.classList.contains('selecting') === on) return;
     this.classList.toggle('selecting', on);
-    this.#select.textContent = on ? word(this, 'done') : this.#label;
+    this.#word.textContent = on ? word(this, 'done') : this.#label;
     this.#select.setAttribute('aria-pressed', String(on));
     if (on) document.addEventListener('keydown', this.#onKey);
     else {
@@ -336,7 +416,12 @@ class BTable extends HTMLElement {
     for (const box of boxes) box.closest('tr').classList.toggle('selected', box.checked);
     if (this.#all) { this.#all.checked = n > 0 && n === boxes.length; this.#all.indeterminate = n > 0 && n < boxes.length; }
     document.dispatchEvent(new Event('b-selection'));                          // the action pill of the page (ActionPill.js) counts again; boxes set by script send no 'change'
-    if (n === 0 || this.#pilled(boxes)) { this.#closeBar(); return; }
+    // Escape clears a chosen row also outside "Select" mode and when the page's action pill, not the table's bar, shows the choice (decision 559); the same function twice is one listener
+    if (n === 0 || this.#pilled(boxes)) {
+      this.#closeBar();
+      if (n > 0) document.addEventListener('keydown', this.#onKey);
+      return;
+    }
     if (!this.#bar) this.#openBar();
     this.#text.textContent = word(this, 'selected').replace('{n}', String(n));
   }
@@ -400,6 +485,13 @@ class BTable extends HTMLElement {
   // ---- live values of cells (7.)
   #live = null;
 
+  #rows(data) {
+    const mark = String(data).trim();
+    if (!/^[0-9a-f]{16}$/.test(mark)) return;
+    const notice = this.querySelector(':scope > .t-changed[data-rows]');
+    if (notice) notice.hidden = mark === notice.dataset.rows;
+  }
+
   #cell(data) {
     let v;
     try { v = JSON.parse(data); } catch { return; }
@@ -442,6 +534,7 @@ class BTable extends HTMLElement {
     th.classList.toggle('t-hid', hide);
     for (const tr of this.querySelectorAll('tbody tr')) {
       if (tr.classList.contains('t-row')) { tr.children[at]?.classList.toggle('t-hid', hide); continue; }
+      if (tr.classList.contains('t-under')) { tr.cells[0].colSpan += hide ? -1 : 1; continue; }
       if (!tr.classList.contains('t-group')) continue;
       // a group's head: the empty cell of a column that shows from a width, else the name's span
       const own = [...tr.children].find((td) => td.dataset.col === col);

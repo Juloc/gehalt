@@ -1,3 +1,9 @@
+// A visit that landed with ?nodesk=1 (the desk led it here, decision 503): the mark is taken out of the address, the rest stays, so a copied address or a reload is the plain page (decision 509).
+{
+  const u = new URL(location.href);
+  if (u.searchParams.has('nodesk')) { u.searchParams.delete('nodesk'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+}
+
 // The slider (class "rng", FormSlider): keeps --p, the share of the knob in percent, which the stylesheet paints as the filled part of the bar (CODE-06, no build). Without this script the slider
 // works and posts as any range input; only its bar stays the soft track. One listener on the document, so a slider the page adds later is kept too.
 const share = (input) => {
@@ -73,3 +79,10 @@ document.addEventListener('click', async (e) => {
   button.setAttribute('data-done', '');
   setTimeout(() => button.removeAttribute('data-done'), 2500);
 });
+
+// A picture of an app icon (KIT-04, decision 824) that does not load is taken away, so the symbol or the letter under it (the icon's fallback) shows alone. The error event does not bubble, so one listener
+// on the document catches it in the capture phase. Without this script an empty alt already draws nothing for a failed picture; this only makes it certain.
+document.addEventListener('error', (e) => {
+  const t = e.target;
+  if (t instanceof HTMLImageElement && t.classList.contains('ico-img')) t.remove();
+}, true);

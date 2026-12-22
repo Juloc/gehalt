@@ -12,6 +12,12 @@ public delegate void DayValue<in TRow>(ref Html h, IReadOnlyList<TRow> rows, int
 /// </summary>
 public readonly record struct DayMore(string Href, string? Part = null);
 
+/// <summary>How wide an extra column of a dense <see cref="DayList{TRow}"/> is (fixed classes, no style attribute): narrow 6 em, medium 7.5 em, wide 10 em.</summary>
+public enum DayColumnWidth { Narrow, Medium, Wide }
+
+/// <summary>An extra cell of a dense row (a badge, a contract, an account): <paramref name="LabelKey"/> names it (its title text), <paramref name="Cell"/> writes it, <paramref name="Width"/> is its column.</summary>
+public readonly record struct ColumnCell<TRow>(string LabelKey, Cell<TRow> Cell, DayColumnWidth Width = DayColumnWidth.Medium);
+
 /// <summary>
 /// The words of a day (<c>dayLabelOf()</c> of 0.x): today, yesterday, tomorrow, else the weekday and the date, the year only when it is not this year. Written from the texts of the language, so it needs no
 /// globalization data and a new language is a new text file.
@@ -25,21 +31,9 @@ public static class DayLabel
         if (diff == 0) { h.T("day.today"); return; }
         if (diff == -1) { h.T("day.yesterday"); return; }
         if (diff == 1) { h.T("day.tomorrow"); return; }
-        var pattern = Encoding.UTF8.GetString(h.Texts.Get(day.Year == today.Year ? "day.format" : "day.format_year")).AsSpan();
-        while (!pattern.IsEmpty)
-        {
-            var open = pattern.IndexOf('{');
-            var close = open < 0 ? -1 : pattern[open..].IndexOf('}');
-            if (open < 0 || close < 0) { h.Text(pattern); return; }
-            h.Text(pattern[..open]);
-            var name = pattern.Slice(open + 1, close - 1);
-            if (name.SequenceEqual("weekday")) h.T("day.wd." + (int)day.DayOfWeek);
-            else if (name.SequenceEqual("month")) h.T("day.mon." + day.Month);
-            else if (name.SequenceEqual("day")) h.Number(day.Day);
-            else if (name.SequenceEqual("year")) h.Number(day.Year);
-            else throw new InvalidOperationException("The text day.format has the place '{" + name.ToString() + "}', which is not one of weekday, day, month and year.");
-            pattern = pattern[(open + close + 1)..];
-        }
+        // the short date of the family (decision 522): "Thu 3 Dec", German "Do., 3. Dez.", the year only when it is not this year
+        Span<char> b = stackalloc char[Format.BufferSize];
+        h.Text(b[..Format.ShortDate(b, day, today, h.Texts.Format)]);
     }
 }
 
@@ -56,6 +50,9 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
     /// <summary>The second line of a row.</summary>
     public Cell<TRow>? Sub { get; init; }
 
+    /// <summary>The second line may wrap instead of ending in dots: for a line that is a sentence (why something was refused), which a cut would make unreadable on a phone. Off (the default): one line. A dense row on a wide screen stays one line.</summary>
+    public bool SubWraps { get; init; }
+
     /// <summary>What stands at the right of a row (an amount).</summary>
     public Cell<TRow>? Amount { get; init; }
 
@@ -67,6 +64,21 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
 
     /// <summary>A row that is only expected, not yet real: set in italics and quiet.</summary>
     public Func<TRow, bool>? Quiet { get; init; }
+
+    /// <summary>Which rows can be chosen (null: all of them). A row that cannot (an expected booking, a plain line) has no check box; its place stays empty so the rows keep their line while choosing, and a click on it follows its link as without choosing. Only used with <see cref="Selection"/>.</summary>
+    public Func<TRow, bool>? Selectable { get; init; }
+
+    /// <summary>
+    /// Dense on a wide screen (from 1100 px): the days join into one card, a day head is slim and a row is one line: the mark, the title, the sub line, the <see cref="Columns"/> in order, the amount at the end.
+    /// Off (the default) the markup and the look are as they were. On a phone the extra cells are in the markup but not shown.
+    /// </summary>
+    public bool Dense { get; init; }
+
+    /// <summary>The extra cells of a dense row, each in a column of its own width (at most three; an empty cell keeps its place). Only written with <see cref="Dense"/>.</summary>
+    public IReadOnlyList<ColumnCell<TRow>>? Columns { get; init; }
+
+    /// <summary>Written in the sub line only below 1100 px, with <see cref="Dense"/>: what a column shows on a wide screen (the account) is not said twice.</summary>
+    public Cell<TRow>? SubHiddenInColumns { get; init; }
 
     public DayValue<TRow>? DayValue { get; init; }
 
@@ -113,8 +125,7 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
     {
         if (rows.Count == 0 && !Fragment)
         {
-            if (Empty is not null) Empty.Write(ref h);
-            else { h.Open(Tag.Div); h.Class("empty"u8); h.Open(Tag.P); h.Class("empty-text"u8); h.T("day.empty"); h.Close(Tag.P); h.Close(Tag.Div); }
+            (Empty ?? new EmptyState(Ic.Calendar, "day.empty") { Compact = true }).Write(ref h);
             return;
         }
         var scripted = !Fragment && (Selection is not null || Earlier?.Part is not null || Later?.Part is not null);
@@ -127,6 +138,7 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
         if (!Fragment)
         {
             h.Class(Square ? "marks-square"u8 : "marks-round"u8);
+            if (Dense) h.Class("day-dense"u8);
             if (Selection is not null) h.Class("has-select"u8);
             if (Selection is not null && SelectInBar) h.Set(Attr.Id, Id);
             h.AttrT(Attr.AriaLabel, labelKey);
@@ -208,17 +220,47 @@ public sealed class DayList<TRow>(IReadOnlyList<TRow> rows, Func<TRow, DateOnly>
         if (Selection is { } choose)
         {
             h.Open(Tag.Span); h.Class("day-check"u8);
-            h.Open(Tag.Input); h.Class("t-check"u8); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, choose.Name); choose.Value(ref h, row); h.Set(Attr.FormId, formId!); h.AttrT(Attr.AriaLabel, "table.select_row");
+            if (Selectable?.Invoke(row) != false)
+            {
+                h.Open(Tag.Input); h.Class("t-check"u8); h.Set(Attr.Type, "checkbox"); h.Set(Attr.NameOf, choose.Name); choose.Value(ref h, row); h.Set(Attr.FormId, formId!); h.AttrT(Attr.AriaLabel, "table.select_row");
+            }
             h.Close(Tag.Span);
         }
         var tag = Link is null ? Tag.Div : Tag.A;
         h.Open(tag); h.Class("day-row"u8); if (Quiet?.Invoke(row) == true) h.Class("day-expected"u8);
         Link?.Invoke(ref h, row);
+        // the link is named by the title alone (the same at every width), not by the whole row: the mark, the line under it, the columns of a wide screen, the amount,
+        // as a ListRow is; the id holds the list, the day and the row's number in this answer, so a part that adds days in place does not clash. Written on the stack: a row allocates nothing (PERF-04)
+        Span<char> idBuffer = stackalloc char[Id.Length + 24];
+        var idLength = 0;
+        if (Link is not null)
+        {
+            Id.AsSpan().CopyTo(idBuffer); idLength = Id.Length; idBuffer[idLength++] = '-';
+            if (Undated?.Invoke(row) == true) { "none".AsSpan().CopyTo(idBuffer[idLength..]); idLength += 4; }
+            else { day(row).TryFormat(idBuffer[idLength..], out var w, "yyyyMMdd", CultureInfo.InvariantCulture); idLength += w; }
+            idBuffer[idLength++] = '-'; idBuffer[idLength++] = 'r';
+            (++h.RowSeq).TryFormat(idBuffer[idLength..], out var n, default, CultureInfo.InvariantCulture); idLength += n;
+            h.Set(Attr.AriaLabelledBy, idBuffer[..idLength]);
+        }
         if (Lead is not null) { h.Open(Tag.Span); h.Class("day-lead"u8); h.Class("has-mark"u8); Lead(ref h, row); h.Close(Tag.Span); }
         h.Open(Tag.Span); h.Class("day-text"u8);
-        h.Open(Tag.Span); h.Class("day-title"u8); title(ref h, row); h.Close(Tag.Span);
-        if (Sub is not null) { h.Open(Tag.Span); h.Class("day-sub"u8); Sub(ref h, row); h.Close(Tag.Span); }
+        h.Open(Tag.Span); h.Class("day-title"u8); if (idLength > 0) h.Set(Attr.Id, idBuffer[..idLength]); title(ref h, row); h.Close(Tag.Span);
+        if (Sub is not null || (Dense && SubHiddenInColumns is not null))
+        {
+            h.Open(Tag.Span); h.Class("day-sub"u8); if (SubWraps) h.Class("wraps"u8); Sub?.Invoke(ref h, row);
+            if (Dense && SubHiddenInColumns is { } hidden) { h.Open(Tag.Span); h.Class("day-sub-low"u8); hidden(ref h, row); h.Close(Tag.Span); }
+            h.Close(Tag.Span);
+        }
         h.Close(Tag.Span);
+        if (Dense && Columns is { } columns)
+        {
+            foreach (var column in columns)
+            {
+                h.Open(Tag.Span); h.Class("day-col"u8); h.Class(column.Width == DayColumnWidth.Narrow ? "dc-n"u8 : column.Width == DayColumnWidth.Wide ? "dc-w"u8 : "dc-m"u8); h.AttrT(Attr.Title, column.LabelKey);
+                column.Cell(ref h, row);
+                h.Close(Tag.Span);
+            }
+        }
         if (Amount is not null) { h.Open(Tag.Span); h.Class("day-amount"u8); Amount(ref h, row); h.Close(Tag.Span); }
         h.Close(tag);
         h.Close(Tag.Li);
