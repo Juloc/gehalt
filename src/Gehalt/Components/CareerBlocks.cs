@@ -61,7 +61,7 @@ public static class ChangeTable
 
     private static readonly Column<Line>[] Columns =
     [
-        new("sal.col.change", static (ref Html h, Line r) => h.Text(r.Title)) { Wrap = true },
+        new("sal.col.change", static (ref Html h, Line r) => h.Text(r.Title)) { Wrap = true, Width = ColumnWidth.Medium },          // the dates, kinds and effects must not be cut
         new("sal.col.from", static (ref Html h, Line r) => h.Text(r.Date)),
         new("sal.col.type", static (ref Html h, Line r) => Badge.Write(ref h, r.Type, BadgeKind.Neutral)) { PhoneHide = true },
         new("sal.col.effect", static (ref Html h, Line r) => h.Text(r.Effect)) { End = true },
