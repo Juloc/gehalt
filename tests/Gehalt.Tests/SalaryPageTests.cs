@@ -36,6 +36,18 @@ public class SalaryPageTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task A_change_to_an_old_event_leaves_the_saved_profile_at_the_one_in_force_today()
+    {
+        var p = await app.PersonAsync("Old");
+        var first = await p.AddEventAsync("2020-01-01", new CompensationProfileInput("Test", 39000m, SalaryPaymentsPerYear: 13, StateCode: "HE"));
+        using var now = await p.PostFormAsync("/history/new", Entry("2021-01-01", "5.000", "Raise"));
+        Assert.Equal(HttpStatusCode.SeeOther, now.StatusCode);
+        using var old = await p.PostFormAsync($"/history/{first}", Entry("2020-01-01", "3.100", "Start"));
+        Assert.Equal(HttpStatusCode.SeeOther, old.StatusCode);
+        Assert.Equal(65000m, (await p.OkAsync("GET", "/api/salary/profile")).GetProperty("profile").GetProperty("annualGross").GetDecimal());
+    }
+
+    [Fact]
     public async Task A_new_change_takes_the_form_over_the_profile_in_force_and_a_wrong_field_writes_nothing()
     {
         var p = await app.PersonAsync("New");

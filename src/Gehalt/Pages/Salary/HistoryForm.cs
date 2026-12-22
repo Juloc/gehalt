@@ -69,7 +69,10 @@ public abstract class HistoryFormPage(ReadHistory history, ReadProfile profile, 
             if (!changed.Ok) return PageResult.From(changed.Error!);
         }
 
-        var saved = await c.Run(saveProfile, new SaveProfileInput(next, payDay));
+        // the saved profile is the one in force today: a change to an old event (or one to come) must not put its values there
+        var today = _events.LastOrDefault(e => e.EffectiveDate <= _today && e.Id != _entry?.Id);
+        var inForce = date <= _today && (today is null || date >= today.EffectiveDate) ? next : today?.Profile ?? next;
+        var saved = await c.Run(saveProfile, new SaveProfileInput(inForce, payDay));
         if (!saved.Ok) return PageResult.From(saved.Error!);
         return PageResult.Redirect(_entry is null ? "/" : "/history", "hint.saved");
     }

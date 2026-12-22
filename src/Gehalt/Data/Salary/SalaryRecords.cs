@@ -64,7 +64,7 @@ public sealed record NextSalaryView(DateOnly? Date, decimal? Net, string Source,
 
 /// <summary>This year of a person, month by month (page Übersicht). The percentages are null while last year is not complete or the price index has no value.</summary>
 public sealed record YearOverview(int Year, DateOnly Today, bool HasHistory, IReadOnlyList<MonthRow> Months, NextSalaryView Next, decimal? MoreGrossPercent, decimal? RealPercent,
-    string InflationDataAsOf, bool OutsideIndex);
+    string InflationDataAsOf);
 
 /// <summary>One year of the history: the contractual gross and the net of the profile in force at its end, and that net in the prices of the first year.</summary>
 public sealed record CareerYear(int Year, decimal Gross, decimal Net, decimal NetInFirstPrices);
@@ -77,7 +77,7 @@ public sealed record CareerTotals(int FirstYear, decimal GrossPercent, decimal N
 
 /// <summary>How the salary developed (page Verlauf). The steps are newest first.</summary>
 public sealed record Career(DateOnly Today, bool HasHistory, CareerTotals? Totals, IReadOnlyList<CareerYear> Years, IReadOnlyList<CareerStep> Steps, NextSalaryView Next,
-    string InflationDataAsOf, bool OutsideIndex, DateOnly IndexKnownFrom, DateOnly IndexKnownUntil);
+    string InflationDataAsOf, DateOnly IndexKnownFrom, DateOnly IndexKnownUntil);
 
 public sealed record OtherIncomeRow(
     Guid Id,

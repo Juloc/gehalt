@@ -30,7 +30,7 @@ public sealed class OverviewPage(ReadYearOverview read) : Page
         {
             var left = new List<IComponent> { YearStrip.Of(_year), YearChart.Of(_year), MonthSplit.Of(_year) };
             if (_year.RealPercent is not null)
-                left.Add(PriceSource.Of(_year.InflationDataAsOf, _year.OutsideIndex, InflationRange.From, InflationRange.Until));
+                left.Add(PriceSource.Of(_year.InflationDataAsOf, _year.Year - 1, InflationRange.From, InflationRange.Until));
             // two to three: on a computer of 1440 px the table is wide enough for its columns
             page.Add(new PanelRow((2, Parts.Stack([.. left])), (3, MonthTable.Of(_year))));
         }

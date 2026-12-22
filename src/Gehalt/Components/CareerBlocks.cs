@@ -42,14 +42,18 @@ public static class NextBox
         : new Card("sal.next", new Muted("sal.no_payday")));
 }
 
-/// <summary>Where the price index comes from, up to when it has data, and the word when the span goes beyond it (DECISIONS 13).</summary>
+/// <summary>
+/// Where the price index comes from and up to which month it has data (DECISIONS 13), as quiet lines: the newest months are always missing, that is no warning. A span that starts before the index is one: its first years
+/// count no price rise at all.
+/// </summary>
 public static class PriceSource
 {
-    public static IComponent Of(string dataAsOf, bool outside, DateOnly from, DateOnly until) => new Later(s =>
+    public static IComponent Of(string dataAsOf, int firstYear, DateOnly from, DateOnly until) => new Later(s =>
     {
         var day = DateOnly.ParseExact(dataAsOf, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         List<IComponent> lines = [new Muted(new Text(s.T("sal.source", ("date", s.Date(day)))))];
-        if (outside) lines.Add(Notice.Warn(new Text(s.T("sal.outside_index", ("from", s.Date(from)), ("until", s.Date(until))))));
+        lines.Insert(0, new Muted(new Text(s.T("sal.prices_until", ("month", s.Month(until.Month)), ("year", until.Year.ToString(CultureInfo.InvariantCulture))))));
+        if (firstYear < from.Year) lines.Add(Notice.Warn(new Text(s.T("sal.before_index", ("from", s.Date(from))))));
         return Parts.Stack([.. lines]);
     });
 }
@@ -63,13 +67,13 @@ public static class ChangeTable
     [
         new("sal.col.change", static (ref Html h, Line r) => h.Text(r.Title)) { Wrap = true, Width = ColumnWidth.Medium },          // the dates, kinds and effects must not be cut
         new("sal.col.from", static (ref Html h, Line r) => h.Text(r.Date)),
-        new("sal.col.type", static (ref Html h, Line r) => Badge.Write(ref h, r.Type, BadgeKind.Neutral)) { PhoneHide = true },
+        new("sal.col.type", static (ref Html h, Line r) => Badge.Category("sal.type." + r.Type, Tone(r.Type)).Write(ref h)) { PhoneHide = true },
         new("sal.col.effect", static (ref Html h, Line r) => h.Text(r.Effect)) { End = true },
     ];
 
     public static IComponent Of(Career c, bool canWrite) => new Later(s =>
     {
-        var lines = c.Steps.Select(step => new Line(step.Entry.Title, s.Long(step.Entry.EffectiveDate), "sal.type." + step.Entry.EventType, Effect(s, step), Detail(s, step, canWrite))).ToArray();
+        var lines = c.Steps.Select(step => new Line(step.Entry.Title, s.Long(step.Entry.EffectiveDate), step.Entry.EventType, Effect(s, step), Detail(s, step, canWrite))).ToArray();
         return new Table<Line>(lines, Columns, "sal.empty")
         {
             LabelKey = "sal.changes",
@@ -78,6 +82,17 @@ public static class ChangeTable
             Detail = static (ref Html h, Line r) => r.Detail.Write(ref h),
         };
     });
+
+    /// <summary>The colour of a kind: money, job, pension, what the state takes, the family and the rest.</summary>
+    private static string Tone(string type) => type switch
+    {
+        "salary" or "benefit" or "company-car" => "cat-6",
+        "job" or "worktime" => "cat-0",
+        "pension" => "cat-2",
+        "tax" or "insurance" => "cat-4",
+        "marriage" or "child" or "family" => "cat-3",
+        _ => "cat-5",
+    };
 
     private static string Effect(Show s, CareerStep step)
     {

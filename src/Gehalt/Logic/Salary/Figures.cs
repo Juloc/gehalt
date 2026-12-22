@@ -123,7 +123,7 @@ internal static class Figures
             totals = new CareerTotals(firstYear, last.NominalChangePercent, net, last.InflationPercent, After(net, last.InflationPercent));
         }
 
-        return new Career(today, rows.Count > 0, totals, years, steps, Next(rows, saved, payDay, today), InflationIndex.DataAsOf, timeline?.InflationOutsideIndex ?? false,
+        return new Career(today, rows.Count > 0, totals, years, steps, Next(rows, saved, payDay, today), InflationIndex.DataAsOf,
             InflationIndex.FirstKnownDate, InflationIndex.LastKnownDate);
     }
 }

@@ -30,7 +30,7 @@ public sealed class HistoryPage(ReadCareer read) : Page
         if (_career.Totals is { } totals) left.Add(CareerStrip.Of(totals));
         if (_career.Years.Count > 0) left.Add(YearsChart.Of(_career));
         left.Add(NextBox.Of(_career));
-        left.Add(PriceSource.Of(_career.InflationDataAsOf, _career.OutsideIndex, _career.IndexKnownFrom, _career.IndexKnownUntil));
+        left.Add(PriceSource.Of(_career.InflationDataAsOf, _career.Totals?.FirstYear ?? _career.Today.Year, _career.IndexKnownFrom, _career.IndexKnownUntil));
         page.Add(new PanelRow((2, Parts.Stack([.. left])), (3, ChangeTable.Of(_career, _canWrite))));
         if (_canWrite) page.Add(Actions.AddChange());
     }

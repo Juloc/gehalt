@@ -23,7 +23,7 @@ public sealed class ReadYearOverview(Zones zones, TimeProvider time) : Service<N
         var year = today.Year;
         var rows = history.Items;
         var none = new NextSalaryView(null, null, "computed");
-        if (rows.Count == 0) return new YearOverview(year, today, false, [], none, null, null, InflationIndex.DataAsOf, false);
+        if (rows.Count == 0) return new YearOverview(year, today, false, [], none, null, null, InflationIndex.DataAsOf);
         var profile = saved.Items.Count == 0 ? (CompensationProfileInput?)null : saved.Items[0].Profile;
         YearOverview? overview = null;
         if (SalaryRows.Guard(() =>
@@ -40,7 +40,7 @@ public sealed class ReadYearOverview(Zones zones, TimeProvider time) : Service<N
                 }
 
                 overview = new YearOverview(year, today, true, months, Figures.Next(rows, profile, saved.Items.Count == 0 ? null : saved.Items[0].PayDay, today), more, real,
-                    InflationIndex.DataAsOf, real is not null && !InflationIndex.IsKnown(new DateOnly(year, 12, 31)));
+                    InflationIndex.DataAsOf);
             }, "profile.invalid") is { } error) return error;
         return overview!;
     }
