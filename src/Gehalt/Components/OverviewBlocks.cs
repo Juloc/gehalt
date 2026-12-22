@@ -41,7 +41,8 @@ public static class YearChart
             if (other) values.Add(m is null ? 0 : (double)Show.Whole(m.Other));
             return new ChartPoint(s.T("fmt.month." + month), [.. values]) { Title = s.Month(month) };
         }).ToArray();
-        return new Card(null,
+        // the chart is a panel of its own, so it stands under its title without a second card
+        return Parts.Stack(
             new BlockTitle(new Text(s.T("sal.year_title", ("year", o.Year.ToString(System.Globalization.CultureInfo.InvariantCulture))))),
             new Chart("year", series, points) { Kind = ChartKind.BarsStacked, Height = 260 });
     });

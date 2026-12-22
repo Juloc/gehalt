@@ -27,7 +27,7 @@ public static class YearsChart
             new ChartSeries(s.T("sal.net_real", ("year", c.Years[0].Year.ToString(CultureInfo.InvariantCulture))), 2),
         };
         var points = c.Years.Select(y => new ChartPoint(y.Year.ToString(CultureInfo.InvariantCulture), [(double)Show.Whole(y.Gross), (double)Show.Whole(y.Net), (double)Show.Whole(y.NetInFirstPrices)])).ToArray();
-        return new Card(null, new BlockTitle(new T("sal.per_year")), new Chart("years", series, points) { Kind = ChartKind.Bars, Height = 260 });
+        return Parts.Stack(new BlockTitle(new T("sal.per_year")), new Chart("years", series, points) { Kind = ChartKind.Bars, Height = 260 });
     });
 }
 

@@ -70,7 +70,8 @@ public static class Parts
 {
     public static IComponent Stack(params IComponent[] parts) => new El(Tag.Div, parts).Class("stack");
 
-    public static ValueLine Line(string labelKey, string value) => new(new T(labelKey), new Text(value));
+    // an amount never breaks (the base's Money), however long the name beside it is
+    public static ValueLine Line(string labelKey, string value) => new(new T(labelKey), new Money(value));
 
-    public static ValueLine Sum(string labelKey, string value) => new(new T(labelKey), new El(Tag.Strong, new Text(value)));
+    public static ValueLine Sum(string labelKey, string value) => new(new T(labelKey), new El(Tag.Strong, new Money(value)));
 }
