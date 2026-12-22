@@ -28,7 +28,7 @@ public static class SalaryFieldCards
         return new Card("sal.card_tax",
             new FormSelect(SalaryFields.TaxClassName, "sal.tax_class", form, [.. new[] { "I", "II", "III", "IV", "V", "VI" }.Select((r, i) => new Choice(N(i + 1), "", Text: r))], N(p.TaxClass)),
             new FormSelect(SalaryFields.StateName, "sal.state", form,
-                [.. SalaryFields.States.Select(c => new Choice(c, "", Text: s.T("sal.state." + c))).OrderBy(c => c.Text, StringComparer.Ordinal)], p.StateCode.Trim().ToUpperInvariant()),
+                [.. SalaryFields.States.Select(c => new Choice(c, "", Text: s.T("sal.state." + c.ToLowerInvariant()))).OrderBy(c => c.Text, StringComparer.Ordinal)], p.StateCode.Trim().ToUpperInvariant()),
             new FormSelect(SalaryFields.ChildrenName, "sal.children", form,
                 [.. Enumerable.Range(0, children + 1).Select(n => new Choice(N(n), "", Text: n == 0 ? s.T("sal.none") : N(n)))], N(p.ChildrenUnder25)),
             new FormControl(SalaryFields.HealthName, "sal.health_rate", form, start: p.HealthInsuranceAdditionalRatePercent is { } r ? s.Field(r) : "").Hints(inputmode: "decimal")
