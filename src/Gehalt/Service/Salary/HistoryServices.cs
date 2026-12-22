@@ -33,12 +33,16 @@ public sealed class AddHistoryEvent(AuditStore audit) : Service<NewHistoryEvent,
         var (type, title, note, _) = c.In.Clean();
         if (SalaryRows.CheckProfile(c.In.Profile, c.In.EffectiveDate.Year, "history.profile_invalid") is { } error) return error;
         var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
-        var patch = ProfileHistory.CreatePatch(rows, c.In.EffectiveDate, c.In.Profile);
         var id = Ids.New();
+        var sequence = SalaryRows.NextSequence(rows, c.In.EffectiveDate);
+        System.Text.Json.Nodes.JsonObject? patch = null;
+        if (SalaryRows.Guard(() => patch = ProfileHistory.CreatePatch(rows, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } broken) return broken;
+        var added = new RawHistoryRow(id, c.In.EffectiveDate, sequence, type, title, note, patch!, DateTimeOffset.MaxValue, DateTimeOffset.MaxValue);
+        if (SalaryRows.CheckChain(rows.Append(added)) is { } chain) return chain;
         await c.Tx.ExecAsync("""
             insert into history_events (id, user_id, effective_date, sort_order, event_type, title, note, patch)
-            values ($1, $2, $3, coalesce((select max(sort_order) + 1 from history_events where user_id = $2 and effective_date = $3), 1), $4, $5, $6, $7::jsonb)
-            """, c.Ct, id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions));
+            values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+            """, c.Ct, id, c.UserId, c.In.EffectiveDate, sequence, type, title, note, patch!.ToJsonString(ProfileHistory.JsonOptions));
         await audit.AddAsync(c.Tx, c.Caller.Name, "history.added", c.Client.Address, $"eventType={type} id={id:D}", c.Ct);
         return id;
     }
@@ -61,11 +65,14 @@ public sealed class UpdateHistoryEvent(AuditStore audit, TimeProvider time) : Se
         HistoryPatchUpdate? update = null;
         if (SalaryRows.Guard(() => update = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
         if (update is null) return Error.NotFound();
+        var others = rows.Where(r => r.Id != c.In.Id).ToList();
+        var sequence = SalaryRows.NextSequence(others, c.In.EffectiveDate);
+        var edited = rows.First(r => r.Id == c.In.Id) with { EffectiveDate = c.In.EffectiveDate, Sequence = sequence, Patch = update.Patch };
+        if (SalaryRows.CheckChain(SalaryRows.Promoted(others, update.Promotion).Append(edited)) is { } chain) return chain;
         var changed = await c.Tx.ExecAsync("""
-            update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8,
-                sort_order = coalesce((select max(h.sort_order) + 1 from history_events h where h.user_id = $2 and h.effective_date = $3 and h.id <> $1), 1)
+            update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8, sort_order = $9
             where id = $1 and user_id = $2
-            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, update.Patch.ToJsonString(ProfileHistory.JsonOptions), time.GetUtcNow());
+            """, c.Ct, c.In.Id, c.UserId, c.In.EffectiveDate, type, title, note, update.Patch.ToJsonString(ProfileHistory.JsonOptions), time.GetUtcNow(), sequence);
         if (changed != 1) return Error.NotFound();
         if (update.Promotion is { } promotion)
             await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
@@ -84,7 +91,10 @@ public sealed class DeleteHistoryEvent(AuditStore audit, TimeProvider time) : Se
     protected override async ValueTask<Result<None>> Run(Call<HistoryEventRef> c)
     {
         var rows = await c.Tx.QueryAsync(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.Ct, c.UserId);
-        var promotion = ProfileHistory.PromotionOnDelete(rows, c.UserId, c.In.Id);
+        if (rows.All(r => r.Id != c.In.Id)) return Error.NotFound();
+        HistoryPromotion? promotion = null;
+        if (SalaryRows.Guard(() => promotion = ProfileHistory.PromotionOnDelete(rows, c.UserId, c.In.Id), "history.profile_invalid") is { } broken) return broken;
+        if (SalaryRows.CheckChain(SalaryRows.Promoted(rows.Where(r => r.Id != c.In.Id), promotion)) is { } chain) return chain;
         if (await c.Tx.ExecAsync("delete from history_events where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
         if (promotion is not null)
             await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());

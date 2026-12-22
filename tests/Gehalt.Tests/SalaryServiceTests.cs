@@ -130,6 +130,32 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task A_write_that_would_break_a_later_event_is_refused()
+    {
+        var p = await app.PersonAsync("Chain");
+        var a = new CompensationProfileInput("Test", 50000m, EmploymentStart: new DateOnly(2020, 1, 1));
+        var first = await p.AddEventAsync("2024-01-01", a);
+        await p.AddEventAsync("2026-01-01", a with { EmploymentEnd = new DateOnly(2026, 6, 30) });
+        var late = SalaryApp.Json(a with { EmploymentStart = new DateOnly(2027, 1, 1) });
+        Assert.Equal("history.profile_invalid", (await p.FailAsync("PUT", $"/api/salary/history/{first}", new { effectiveDate = "2024-01-01", eventType = "job", title = "Late start", profile = late })).Code);
+        Assert.Equal("history.profile_invalid", (await p.FailAsync("POST", "/api/salary/history", new { effectiveDate = "2025-01-01", eventType = "job", title = "Late start", profile = late })).Code);
+        Assert.Equal(2, (await p.OkAsync("GET", "/api/salary/history")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task A_delete_that_would_break_a_later_event_is_refused()
+    {
+        var p = await app.PersonAsync("ChainDelete");
+        var a = new CompensationProfileInput("Test", 50000m, EmploymentStart: new DateOnly(2020, 1, 1));
+        var earlier = a with { EmploymentStart = new DateOnly(2018, 1, 1) };
+        await p.AddEventAsync("2024-01-01", a);
+        var middle = await p.AddEventAsync("2025-01-01", earlier);
+        await p.AddEventAsync("2026-01-01", earlier with { EmploymentEnd = new DateOnly(2019, 6, 30) });
+        Assert.Equal("history.profile_invalid", (await p.FailAsync("DELETE", $"/api/salary/history/{middle}")).Code);
+        Assert.Equal(3, (await p.OkAsync("GET", "/api/salary/history")).GetArrayLength());
+    }
+
+    [Fact]
     public async Task The_timeline_names_the_rules_year_and_the_price_data()
     {
         var p = await app.PersonAsync("Timeline");

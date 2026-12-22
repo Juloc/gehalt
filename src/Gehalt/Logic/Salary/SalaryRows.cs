@@ -45,6 +45,16 @@ internal static class SalaryRows
     /// <summary>Runs the engine once. An invalid profile is an <see cref="Error"/> with the given code and the wrong field (camel case), never an exception.</summary>
     public static Error? CheckProfile(CompensationProfileInput profile, int year, string code) => Guard(() => _ = GermanCompensationCalculator.Calculate(ProfileHistory.WithEffectiveYear(profile, year)), code);
 
+    /// <summary>The whole chain as it would be after a write must still read: an edit may leave a later event invalid. The statement runs only when this is null.</summary>
+    public static Error? CheckChain(IEnumerable<RawHistoryRow> after) => Guard(() => _ = ProfileHistory.BuildEntries(after.ToArray(), Guid.Empty), "history.profile_invalid");
+
+    /// <summary>The place of an event behind every other one of its date.</summary>
+    public static int NextSequence(IEnumerable<RawHistoryRow> others, DateOnly date) => others.Where(r => r.EffectiveDate == date).Select(r => r.Sequence).DefaultIfEmpty(0).Max() + 1;
+
+    /// <summary>The chain with the promoted row holding its full patch.</summary>
+    public static IEnumerable<RawHistoryRow> Promoted(IEnumerable<RawHistoryRow> rows, HistoryPromotion? promotion) =>
+        rows.Select(r => r.Id == promotion?.Id ? r with { Patch = JsonNode.Parse(promotion.PatchJson)! } : r);
+
     /// <summary>Runs an engine step; an <see cref="ArgumentException"/> (also out of range) or bad JSON becomes an <see cref="Error"/> with the code.</summary>
     public static Error? Guard(Action step, string code)
     {
