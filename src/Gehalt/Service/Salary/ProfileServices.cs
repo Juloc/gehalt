@@ -1,3 +1,4 @@
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Gehalt.Engine;
@@ -20,11 +21,11 @@ public sealed class ReadProfile : Service<None, ProfileView>
 
 /// <summary>
 /// Stores the profile of the person. It is validated by running the engine once for the tax year of today (an <see cref="ArgumentException"/> is the error <c>profile.invalid</c> with the field); what is stored is
-/// the profile as given. The audit row <c>profile.updated</c> is written in the same transaction and holds no amount.
+/// the profile as given. The history line <c>profile.updated</c> is written in the same transaction and holds no amount.
 /// </summary>
 [ServiceEndpoint("PUT", "/api/salary/profile")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class SaveProfile(Zones zones, TimeProvider time, AppAudit audit) : Service<SaveProfileInput, ProfileView>
+public sealed class SaveProfile(Zones zones, TimeProvider time, AuditStore audit) : Service<SaveProfileInput, ProfileView>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -39,7 +40,7 @@ public sealed class SaveProfile(Zones zones, TimeProvider time, AppAudit audit) 
             insert into profiles (user_id, payload, pay_day, updated_at) values ($1, $2::jsonb, $3::smallint, $4)
             on conflict (user_id) do update set payload = excluded.payload, pay_day = excluded.pay_day, updated_at = excluded.updated_at
             """, c.Ct, c.UserId, SalaryRows.Json(c.In.Profile), c.In.PayDay, now);
-        await audit.AddAsync(c.Tx, c.UserId, "profile.updated", null, null, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "profile.updated", c.Client.Address, null, c.Ct);
         return new ProfileView(c.In.Profile, c.In.PayDay, now);
     }
 }

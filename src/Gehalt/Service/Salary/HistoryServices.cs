@@ -1,3 +1,4 @@
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 using Gehalt.Engine;
@@ -18,10 +19,10 @@ public sealed class ReadHistory : Service<None, IReadOnlyList<HistoryEntryView>>
     }
 }
 
-/// <summary>Adds an event: its patch is the difference to the profile in force at that date (everything for the first). The audit row <c>history.added</c> is in the same commit; it holds the kind, never an amount or the title.</summary>
+/// <summary>Adds an event: its patch is the difference to the profile in force at that date (everything for the first). The history line <c>history.added</c> is in the same commit; it holds the kind and the id, never an amount or the title.</summary>
 [ServiceEndpoint("POST", "/api/salary/history")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class AddHistoryEvent(AppAudit audit) : Service<NewHistoryEvent, Guid>
+public sealed class AddHistoryEvent(AuditStore audit) : Service<NewHistoryEvent, Guid>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -38,7 +39,7 @@ public sealed class AddHistoryEvent(AppAudit audit) : Service<NewHistoryEvent, G
             insert into history_events (id, user_id, effective_date, sort_order, event_type, title, note, patch)
             values ($1, $2, $3, coalesce((select max(sort_order) + 1 from history_events where user_id = $2 and effective_date = $3), 1), $4, $5, $6, $7::jsonb)
             """, c.Ct, id, c.UserId, c.In.EffectiveDate, type, title, note, patch.ToJsonString(ProfileHistory.JsonOptions));
-        await audit.AddAsync(c.Tx, c.UserId, "history.added", id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "history.added", c.Client.Address, $"eventType={type} id={id:D}", c.Ct);
         return id;
     }
 }
@@ -46,7 +47,7 @@ public sealed class AddHistoryEvent(AppAudit audit) : Service<NewHistoryEvent, G
 /// <summary>Changes an event of the person: only what was changed is merged into its own patch, so later events keep theirs. An id of somebody else's is "not found" and changes nothing.</summary>
 [ServiceEndpoint("PUT", "/api/salary/history/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class UpdateHistoryEvent(AppAudit audit, TimeProvider time) : Service<HistoryEventChange, None>
+public sealed class UpdateHistoryEvent(AuditStore audit, TimeProvider time) : Service<HistoryEventChange, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -68,7 +69,7 @@ public sealed class UpdateHistoryEvent(AppAudit audit, TimeProvider time) : Serv
         if (changed != 1) return Error.NotFound();
         if (update.Promotion is { } promotion)
             await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
-        await audit.AddAsync(c.Tx, c.UserId, "history.updated", c.In.Id, new Dictionary<string, string> { ["eventType"] = type }, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "history.updated", c.Client.Address, $"eventType={type} id={c.In.Id:D}", c.Ct);
         return new None();
     }
 }
@@ -76,7 +77,7 @@ public sealed class UpdateHistoryEvent(AppAudit audit, TimeProvider time) : Serv
 /// <summary>Deletes an event. When it was the first, the next one gets the full patch and becomes the baseline (as FullWorth does), in the same transaction. Dangerous, so it is never freed.</summary>
 [ServiceEndpoint("DELETE", "/api/salary/history/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class DeleteHistoryEvent(AppAudit audit, TimeProvider time) : Service<HistoryEventRef, None>
+public sealed class DeleteHistoryEvent(AuditStore audit, TimeProvider time) : Service<HistoryEventRef, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write") { Danger = Danger.Dangerous };
 
@@ -87,7 +88,7 @@ public sealed class DeleteHistoryEvent(AppAudit audit, TimeProvider time) : Serv
         if (await c.Tx.ExecAsync("delete from history_events where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
         if (promotion is not null)
             await c.Tx.ExecAsync(SalaryRows.PromoteSql, c.Ct, promotion.Id, c.UserId, promotion.PatchJson, time.GetUtcNow());
-        await audit.AddAsync(c.Tx, c.UserId, "history.deleted", c.In.Id, null, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "history.deleted", c.Client.Address, $"id={c.In.Id:D}", c.Ct);
         return new None();
     }
 }

@@ -1,3 +1,4 @@
+using Base.Accounts;
 using Base.Core;
 using Base.Service;
 
@@ -25,10 +26,10 @@ public sealed class ReadOtherIncome : Service<None, IReadOnlyList<OtherIncomeRow
         await c.Sql.QueryAsync(SalaryRows.OtherIncomeSql, SalaryRows.ReadOtherIncome, c.Ct, c.UserId);
 }
 
-/// <summary>Adds one other income. The audit row <c>other_income.added</c> holds the kind, never the amount.</summary>
+/// <summary>Adds one other income. The history line <c>other_income.added</c> holds the kind and the id, never the amount.</summary>
 [ServiceEndpoint("POST", "/api/salary/other-income")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class AddOtherIncome(AppAudit audit) : Service<NewOtherIncome, Guid>
+public sealed class AddOtherIncome(AuditStore audit) : Service<NewOtherIncome, Guid>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -42,7 +43,7 @@ public sealed class AddOtherIncome(AppAudit audit) : Service<NewOtherIncome, Gui
             insert into other_income (id, user_id, income_type, label, monthly_amount, valid_from, valid_to, counts_toward_personal_income, note)
             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             """, c.Ct, id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note);
-        await audit.AddAsync(c.Tx, c.UserId, "other_income.added", id, new Dictionary<string, string> { ["incomeType"] = type }, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.added", c.Client.Address, $"incomeType={type} id={id:D}", c.Ct);
         return id;
     }
 }
@@ -50,7 +51,7 @@ public sealed class AddOtherIncome(AppAudit audit) : Service<NewOtherIncome, Gui
 /// <summary>Changes one other income of the person; the id of somebody else's is "not found" and changes nothing.</summary>
 [ServiceEndpoint("PUT", "/api/salary/other-income/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class UpdateOtherIncome(AppAudit audit, TimeProvider time) : Service<OtherIncomeChange, None>
+public sealed class UpdateOtherIncome(AuditStore audit, TimeProvider time) : Service<OtherIncomeChange, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write");
 
@@ -64,7 +65,7 @@ public sealed class UpdateOtherIncome(AppAudit audit, TimeProvider time) : Servi
             where id = $1 and user_id = $2
             """, c.Ct, c.In.Id, c.UserId, type, label, amount, c.In.ValidFrom, c.In.ValidTo, c.In.CountsTowardPersonalIncome, note, time.GetUtcNow());
         if (changed != 1) return Error.NotFound();
-        await audit.AddAsync(c.Tx, c.UserId, "other_income.updated", c.In.Id, new Dictionary<string, string> { ["incomeType"] = type }, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.updated", c.Client.Address, $"incomeType={type} id={c.In.Id:D}", c.Ct);
         return new None();
     }
 }
@@ -72,14 +73,14 @@ public sealed class UpdateOtherIncome(AppAudit audit, TimeProvider time) : Servi
 /// <summary>Deletes one other income of the person. Dangerous, so it is never freed.</summary>
 [ServiceEndpoint("DELETE", "/api/salary/other-income/{id}")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
-public sealed class DeleteOtherIncome(AppAudit audit) : Service<OtherIncomeRef, None>
+public sealed class DeleteOtherIncome(AuditStore audit) : Service<OtherIncomeRef, None>
 {
     public override ServiceInfo Info => new(Op.Write, "salary.write") { Danger = Danger.Dangerous };
 
     protected override async ValueTask<Result<None>> Run(Call<OtherIncomeRef> c)
     {
         if (await c.Tx.ExecAsync("delete from other_income where id = $1 and user_id = $2", c.Ct, c.In.Id, c.UserId) != 1) return Error.NotFound();
-        await audit.AddAsync(c.Tx, c.UserId, "other_income.deleted", c.In.Id, null, c.Ct);
+        await audit.AddAsync(c.Tx, c.Caller.Name, "other_income.deleted", c.Client.Address, $"id={c.In.Id:D}", c.Ct);
         return new None();
     }
 }

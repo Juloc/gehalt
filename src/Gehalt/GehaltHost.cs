@@ -67,7 +67,6 @@ public static class GehaltHost
         if (args.Contains(ConnectDemoFlag) || args.Contains(DeskDemoFlag)) definition = definition with { Connect = ConnectDemo };
         if (args.Contains(DeskDemoFlag))
             definition = definition with { Desk = new Base.Web.Desk.DeskOptions { Apps = _ => [new("todo", "Todo", "/icon.svg", "/", Symbol: "check"), new("calendar", "Calendar", "/icon.svg", "https://calendar.example.com/", "dates", Symbol: "calendar"), new("notes", "Notes", "/icon.svg", "https://notes.example.com/", Symbol: "school")] } };
-        builder.Services.AddSingleton<AppAudit>();          // the audit row of every write of the salary services (stopgap, C-14)
         builder.AddBase(definition);
         var app = builder.Build();
         app.UseBase();

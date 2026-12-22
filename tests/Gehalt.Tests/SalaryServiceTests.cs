@@ -11,7 +11,7 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
 {
     private static readonly CompensationProfileInput Profile = new("Test", 71234m, AnnualBonus: 4711m);
 
-    private async Task<int> AuditCountAsync(Guid person) => int.Parse((await app.Kit.ScalarTextAsync("select count(*) from app_audit where user_id = $1", person))!);
+    private async Task<int> AuditCountAsync(Guid person) => int.Parse((await app.Kit.ScalarTextAsync("select count(*) from account_audit where user_id = $1", person))!);
 
     [Fact]
     public async Task Each_write_leaves_exactly_one_audit_row_without_an_amount()
@@ -22,7 +22,7 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         {
             await write();
             Assert.Equal(++count, await AuditCountAsync(p.Id));
-            Assert.Equal(action, await app.Kit.ScalarTextAsync("select action from app_audit where user_id = $1 order by at desc, id desc limit 1", p.Id));
+            Assert.Equal(action, await app.Kit.ScalarTextAsync("select event from account_audit where user_id = $1 order by id desc limit 1", p.Id));
         }
         Guid ev = default, other = default;
         await One("profile.updated", () => p.OkAsync("PUT", "/api/salary/profile", new { profile = SalaryApp.Json(Profile), payDay = 28 }));
@@ -34,8 +34,26 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
         await One("history.deleted", () => p.OkAsync("DELETE", $"/api/salary/history/{ev}"));
 
         // no amount in any detail (the figures used above: 71234, 4711, 73000.55, 1234.56, 1300.99)
-        var details = await app.Kit.ScalarTextAsync("select string_agg(detail::text, ' ') from app_audit where user_id = $1", p.Id);
-        Assert.DoesNotMatch(new Regex(@"71234|4711|73000|1234|1300"), details!);
+        var details = await app.Kit.ScalarTextAsync("select string_agg(detail, ' ') from account_audit where user_id = $1", p.Id);
+        Assert.DoesNotMatch(new Regex(@"71234|4711|73000|1234|1300"), Regex.Replace(details!, @"id=[0-9a-f-]{36}", ""));        // the ids are random
+    }
+
+    [Fact]
+    public async Task A_write_and_its_audit_line_commit_together()
+    {
+        var p = await app.PersonAsync("Atomic");
+        await app.Kit.ScalarTextAsync("create function refuse_line() returns trigger language plpgsql as 'begin raise exception ''no line''; end'");
+        await app.Kit.ScalarTextAsync("create trigger refuse_line before insert on account_audit for each row when (new.user_name = 'Atomic') execute function refuse_line()");
+        try
+        {
+            using var response = await p.SendAsync("POST", "/api/salary/other-income", new { incomeType = "kindergeld", monthlyAmount = 1m, validFrom = "2026-01-01" });
+            Assert.False(response.IsSuccessStatusCode);
+            Assert.Equal("0", await app.Kit.ScalarTextAsync("select count(*) from other_income where user_id = $1", p.Id));
+        }
+        finally
+        {
+            await app.Kit.ScalarTextAsync("drop trigger refuse_line on account_audit");
+        }
     }
 
     [Fact]

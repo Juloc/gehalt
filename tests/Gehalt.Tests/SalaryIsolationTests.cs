@@ -67,5 +67,5 @@ public class SalaryIsolationTests(SalaryApp app) : IClassFixture<SalaryApp>
         await app.Kit.ScalarTextAsync("select coalesce(jsonb_agg(p order by user_id), '[]') from profiles p where user_id = $1", person),
         await app.Kit.ScalarTextAsync("select coalesce(jsonb_agg(h order by effective_date, sort_order), '[]') from history_events h where user_id = $1", person),
         await app.Kit.ScalarTextAsync("select coalesce(jsonb_agg(o order by id), '[]') from other_income o where user_id = $1", person),
-        await app.Kit.ScalarTextAsync("select count(*) from app_audit where user_id = $1", person));
+        await app.Kit.ScalarTextAsync("select count(*) from account_audit where user_id = $1", person));
 }
