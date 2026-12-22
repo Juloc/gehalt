@@ -193,6 +193,25 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task The_first_event_can_move_behind_the_second()
+    {
+        var p = await app.PersonAsync("Move");
+        var a = new CompensationProfileInput("Test", 50000m);
+        var first = await p.AddEventAsync("2024-01-01", a);
+        var second = await p.AddEventAsync("2025-01-01", a with { AnnualGross = 60000m });
+        var before = (await p.OkAsync("GET", "/api/salary/history")).EnumerateArray().ToDictionary(e => e.GetProperty("id").GetGuid(), e => e.GetProperty("profile").GetRawText());
+        await p.OkAsync("PUT", $"/api/salary/history/{first}", new { effectiveDate = "2026-01-01", eventType = "salary", title = "Moved", profile = SalaryApp.Json(a) });
+
+        async Task<JsonObject> PatchAsync(Guid id) => JsonNode.Parse((await app.Kit.ScalarTextAsync("select patch::text from history_events where id = $1", id))!)!.AsObject();
+        Assert.Equal("Test", (await PatchAsync(second))["name"]!.GetValue<string>());        // the full patch of the new baseline
+        var moved = await PatchAsync(first);
+        Assert.Equal(["annualGross"], moved.Select(x => x.Key));
+        var after = (await p.OkAsync("GET", "/api/salary/history")).EnumerateArray().ToList();
+        Assert.Equal([second, first], after.Select(e => e.GetProperty("id").GetGuid()));
+        Assert.All(after, e => Assert.Equal(before[e.GetProperty("id").GetGuid()], e.GetProperty("profile").GetRawText()));
+    }
+
+    [Fact]
     public async Task The_timeline_names_the_rules_year_and_the_price_data()
     {
         var p = await app.PersonAsync("Timeline");
