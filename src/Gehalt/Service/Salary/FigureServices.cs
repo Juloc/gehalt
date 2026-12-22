@@ -25,7 +25,7 @@ public sealed class ReadTimeline(Zones zones, TimeProvider time) : Service<Timel
         var end = c.In.To ?? today;
         if (c.In.From is { } from && from > end) return FromAfterEnd();
         ProfileTimeline? timeline = null;
-        if (SalaryRows.Guard(() => timeline = ProfileHistory.BuildTimeline([rows], c.UserId, c.In.From, c.In.To, today), "profile.invalid") is { } error) return error;
+        if (SalaryRows.Guard(() => timeline = ProfileHistory.BuildTimeline([new HistoryChain(c.UserId, rows)], c.In.From, c.In.To, today), "profile.invalid") is { } error) return error;
         var points = timeline!.Points.Select(p => new TimelinePoint(
             p.Date, p.ContractualGrossAnnual, p.EstimatedCashNetAnnual, p.FullWorthCompensationValueAnnual, p.EmployerTotalCostAnnual, p.TaxesAnnual, p.SocialInsuranceAnnual,
             p.GrossIncludingCompanyCarAnnual, p.PurchasingPowerMaintenanceGrossAnnual, p.NominalChangeFromBaselinePercent, p.InflationFromBaselinePercent, p.RealChangeFromBaselinePercent,
