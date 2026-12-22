@@ -66,8 +66,10 @@ public sealed class UpdateHistoryEvent(AuditStore audit, TimeProvider time) : Se
         if (SalaryRows.Guard(() => update = ProfileHistory.UpdatePatch(rows, c.UserId, c.In.Id, c.In.EffectiveDate, c.In.Profile), "history.profile_invalid") is { } error) return error;
         if (update is null) return Error.NotFound();
         var others = rows.Where(r => r.Id != c.In.Id).ToList();
-        var sequence = SalaryRows.NextSequence(others, c.In.EffectiveDate);
-        var edited = rows.First(r => r.Id == c.In.Id) with { EffectiveDate = c.In.EffectiveDate, Sequence = sequence, Patch = update.Patch };
+        var current = rows.First(r => r.Id == c.In.Id);
+        // an edit that keeps the date keeps the place among the events of that day
+        var sequence = current.EffectiveDate == c.In.EffectiveDate ? current.Sequence : SalaryRows.NextSequence(others, c.In.EffectiveDate);
+        var edited = current with { EffectiveDate = c.In.EffectiveDate, Sequence = sequence, Patch = update.Patch };
         if (SalaryRows.CheckChain(SalaryRows.Promoted(others, update.Promotion).Append(edited)) is { } chain) return chain;
         var changed = await c.Tx.ExecAsync("""
             update history_events set effective_date = $3, event_type = $4, title = $5, note = $6, patch = $7::jsonb, updated_at = $8, sort_order = $9

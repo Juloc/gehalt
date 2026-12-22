@@ -156,6 +156,29 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task An_edit_without_a_new_date_keeps_the_place_among_the_events_of_a_day()
+    {
+        var p = await app.PersonAsync("SameDay");
+        var z = new CompensationProfileInput("Test", 50000m);
+        var baseline = await p.AddEventAsync("2025-01-01", z);
+        var a = await p.AddEventAsync("2026-01-01", z with { AnnualGross = 60000m }, title: "A");
+        var b = await p.AddEventAsync("2026-01-01", z with { AnnualGross = 70000m }, title: "B");
+        await p.OkAsync("PUT", $"/api/salary/history/{a}", new { effectiveDate = "2026-01-01", eventType = "salary", title = "A renamed", profile = SalaryApp.Json(z with { AnnualGross = 60000m }) });
+        var entries = (await p.OkAsync("GET", "/api/salary/history")).EnumerateArray().ToList();
+        Assert.Equal([baseline, a, b], entries.Select(e => e.GetProperty("id").GetGuid()));
+        Assert.Equal(70000m, entries[^1].GetProperty("profile").GetProperty("annualGross").GetDecimal());
+
+        // the first event of the chain with a second on the same day
+        var q = await app.PersonAsync("SameDayFirst");
+        var first = await q.AddEventAsync("2026-01-01", z);
+        var second = await q.AddEventAsync("2026-01-01", z with { AnnualGross = 60000m });
+        await q.OkAsync("PUT", $"/api/salary/history/{first}", new { effectiveDate = "2026-01-01", eventType = "salary", title = "Start", profile = SalaryApp.Json(z) });
+        var own = (await q.OkAsync("GET", "/api/salary/history")).EnumerateArray().ToList();
+        Assert.Equal([first, second], own.Select(e => e.GetProperty("id").GetGuid()));
+        Assert.Equal(60000m, own[^1].GetProperty("profile").GetProperty("annualGross").GetDecimal());
+    }
+
+    [Fact]
     public async Task The_timeline_names_the_rules_year_and_the_price_data()
     {
         var p = await app.PersonAsync("Timeline");
