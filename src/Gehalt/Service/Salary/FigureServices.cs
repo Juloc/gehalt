@@ -24,19 +24,15 @@ public sealed class ReadTimeline(Zones zones, TimeProvider time) : Service<Timel
         var today = SalaryRows.Today(c.Caller, zones, time);
         var end = c.In.To ?? today;
         if (c.In.From is { } from && from > end) return FromAfterEnd();
-        ProfileTimeline? timeline = null;
-        if (SalaryRows.Guard(() => timeline = ProfileHistory.BuildTimeline([new HistoryChain(c.UserId, rows)], c.In.From, c.In.To, today), "profile.invalid") is { } error) return error;
-        var points = timeline!.Points.Select(p => new TimelinePoint(
-            p.Date, p.ContractualGrossAnnual, p.EstimatedCashNetAnnual, p.FullWorthCompensationValueAnnual, p.EmployerTotalCostAnnual, p.TaxesAnnual, p.SocialInsuranceAnnual,
-            p.GrossIncludingCompanyCarAnnual, p.PurchasingPowerMaintenanceGrossAnnual, p.NominalChangeFromBaselinePercent, p.InflationFromBaselinePercent, p.RealChangeFromBaselinePercent,
-            TaxYearTable.Get((ProfileHistory.ResolveAtDate(rows, p.Date)?.TaxYear) ?? p.Date.Year).Year, p.SourceEventId, p.SourceEventTitle)).ToList();
-        return new TimelineView(timeline.From, timeline.To, points, timeline.Summary, InflationIndex.Source, InflationIndex.DataAsOf);
+        TimelineView? view = null;
+        if (SalaryRows.Guard(() => view = Figures.Timeline(c.UserId, rows, c.In.From, c.In.To, today), "profile.invalid") is { } error) return error;
+        return view!;
     }
 }
 
 /// <summary>
-/// The twelve months of a year from one run of the engine for the profile in force on 1 July of that year (or the newest one of that year). Every row is "computed": payslips come in milestone 2.
-/// Empty when no profile is in force.
+/// The twelve months of a year, each from the profile in force on its last day (a raise in April shows from April), one engine run per different profile. Every row is "computed": payslips come in milestone 2.
+/// A month without a profile in force is left out.
 /// </summary>
 [ServiceEndpoint("GET", "/api/salary/months")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
@@ -52,18 +48,14 @@ public sealed class ReadMonthFigures : Service<MonthsQuery, IReadOnlyList<MonthR
         var history = batch.Add(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.UserId);
         var saved = batch.Add(SalaryRows.ProfileSql, SalaryRows.ReadProfile, c.UserId);
         await batch.RunAsync(c.Ct);
-        var year = c.In.Year;
-        var profile = SalaryRows.InForce(history.Items, saved.Items.Count == 0 ? null : saved.Items[0].Profile, new DateOnly(year, 7, 1))
-            ?? SalaryRows.InForce(history.Items, null, new DateOnly(year, 12, 31));
-        if (profile is null) return new List<MonthRow>();
-        IReadOnlyList<MonthFigure> months = [];
-        if (SalaryRows.Guard(() => months = MonthFigures.For(profile, year), "profile.invalid") is { } error) return error;
-        return months.Select(m => new MonthRow(m.Month, m.Gross, m.Net, "computed")).ToList();
+        IReadOnlyList<MonthRow> months = [];
+        if (SalaryRows.Guard(() => months = Figures.Months(history.Items, saved.Items.Count == 0 ? null : saved.Items[0].Profile, c.In.Year), "profile.invalid") is { } error) return error;
+        return months.ToList();
     }
 }
 
 /// <summary>
-/// The date of the next salary (the usual pay day, a weekend moves to the Friday before) and the regular net of the profile in force that day. Both are null when no pay day is saved or no profile is in force.
+/// The date of the next salary (the usual pay day, a weekend moves to the Friday before) and the regular net and gross of the profile in force that day. All are null when no pay day is saved or no profile is in force.
 /// </summary>
 [ServiceEndpoint("GET", "/api/salary/next")]
 [NoTool("milestone 1 has no AI tools for the salary data")]
@@ -77,11 +69,9 @@ public sealed class ReadNextSalary(Zones zones, TimeProvider time) : Service<Non
         var history = batch.Add(SalaryRows.HistorySql, SalaryRows.ReadHistory, c.UserId);
         var saved = batch.Add(SalaryRows.ProfileSql, SalaryRows.ReadProfile, c.UserId);
         await batch.RunAsync(c.Ct);
-        if (saved.Items.Count == 0 || saved.Items[0].PayDay is not { } payDay) return new NextSalaryView(null, null, "computed");
-        var date = NextSalary.After(SalaryRows.Today(c.Caller, zones, time), payDay);
-        if (SalaryRows.InForce(history.Items, saved.Items[0].Profile, date) is not { } profile) return new NextSalaryView(null, null, "computed");
-        CompensationCalculationResult? result = null;
-        if (SalaryRows.Guard(() => result = GermanCompensationCalculator.Calculate(SalaryRows.ForYear(profile, date.Year)), "profile.invalid") is { } error) return error;
-        return new NextSalaryView(date, result!.EstimatedCashNetMonthly, "computed");
+        if (saved.Items.Count == 0) return new NextSalaryView(null, null, "computed");
+        NextSalaryView? next = null;
+        if (SalaryRows.Guard(() => next = Figures.Next(history.Items, saved.Items[0].Profile, saved.Items[0].PayDay, SalaryRows.Today(c.Caller, zones, time)), "profile.invalid") is { } error) return error;
+        return next!;
     }
 }

@@ -88,6 +88,30 @@ public class SalaryServiceTests(SalaryApp app) : IClassFixture<SalaryApp>
     }
 
     [Fact]
+    public async Task A_raise_in_April_shows_from_April()
+    {
+        var p = await app.PersonAsync("April");
+        var before = new CompensationProfileInput("Test", 60000m);
+        await p.AddEventAsync("2025-01-01", before, "job", "Start");
+        await p.AddEventAsync("2026-04-01", before with { AnnualGross = 64800m }, title: "Raise");
+        var months = (await p.OkAsync("GET", "/api/salary/months?year=2026")).EnumerateArray().ToList();
+        Assert.Equal(12, months.Count);
+        Assert.All(months.Take(3), m => Assert.Equal(5000m, m.GetProperty("gross").GetDecimal()));
+        Assert.All(months.Skip(3), m => Assert.Equal(5400m, m.GetProperty("gross").GetDecimal()));
+        var april = months[3];
+        Assert.Equal(1, april.GetProperty("change").GetInt32());
+        var why = april.GetProperty("why")[0];
+        Assert.Equal("event", why.GetProperty("kind").GetString());
+        Assert.Equal(8m, why.GetProperty("percent").GetDecimal());
+        Assert.Equal("same", months[4].GetProperty("why")[0].GetProperty("kind").GetString());
+        Assert.All(months, m => Assert.Equal(m.GetProperty("net").GetDecimal(),
+            m.GetProperty("gross").GetDecimal() - m.GetProperty("taxes").GetDecimal() - m.GetProperty("socialInsurance").GetDecimal() - m.GetProperty("pension").GetDecimal() - m.GetProperty("other").GetDecimal()));
+        // a year the history starts in the middle of has only its months with a profile
+        Assert.Equal(12, (await p.OkAsync("GET", "/api/salary/months?year=2025")).GetArrayLength());
+        Assert.Equal(0, (await p.OkAsync("GET", "/api/salary/months?year=2024")).GetArrayLength());
+    }
+
+    [Fact]
     public async Task The_next_salary_needs_a_pay_day_and_a_profile()
     {
         var p = await app.PersonAsync("Next");
